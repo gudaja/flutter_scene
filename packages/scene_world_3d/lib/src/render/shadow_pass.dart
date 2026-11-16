@@ -55,6 +55,10 @@ class SpotShadowInfo {
 /// render the same frame with and without sharing.
 bool debugDisableSharedShadowTiles = false;
 
+/// Forces a site shadow map (WR-77) through the per-frame atlas composite
+/// instead of publishing its cached tile, so parity tests can render both.
+bool debugDisableSiteShadowTilePublish = false;
+
 /// One frame's shadow atlas, shared by the views that can sample the same
 /// tiles: a frame's texture views and its screen view, or the views of one
 /// render group.
@@ -136,7 +140,11 @@ class ShadowPass extends RenderGraphPass {
     bool hasColoredShadowCasters = false,
     bool onDemandStaticOnly = false,
     Camera? canvasCamera,
+    bool siteShadow = false,
+    double siteMinCasterSize = 0.0,
   }) : _canvasCamera = canvasCamera,
+       _siteShadow = siteShadow,
+       _siteMinCasterSize = siteShadow ? siteMinCasterSize : 0.0,
        _renderScene = renderScene,
        _cascades = cascades,
        _cascadeReceiverPlanes = cascadeReceiverPlanes,
@@ -156,6 +164,11 @@ class ShadowPass extends RenderGraphPass {
 
   final RenderScene _renderScene;
   final List<ShadowCascade> _cascades;
+
+  // WR-77: the cascade is a site shadow map, whose casters write a
+  // slope-biased depth (spot and point tiles keep the plain depth).
+  final bool _siteShadow;
+  final double _siteMinCasterSize;
 
   // The view camera cut out canvas layers are drawn for, which places
   // billboards and 2D camera offsets the same way for their shadows. None
@@ -277,6 +290,31 @@ class ShadowPass extends RenderGraphPass {
     }
 
     final layout = _layout;
+    // WR-77: a site shadow map with no dynamic caster, spot, or point tile is
+    // exactly its one cached tile, so that tile is published as the atlas:
+    // no per-frame clear or tile copy (it re-renders only when the sun turns
+    // or the static casters change).
+    if (_siteShadow &&
+        plan != null &&
+        _cascades.length == 1 &&
+        _spotShadows == null &&
+        _pointShadows == null &&
+        layout.cascadeTransmissionTiles.isEmpty &&
+        layout.width == layout.cascadeResolution &&
+        layout.height == layout.cascadeResolution &&
+        _directionalFilter != DirectionalShadowFilter.vsm &&
+        !_hasColoredShadowCasters &&
+        !_renderScene.canvas.hasShadowCasters &&
+        !debugDisableSiteShadowTilePublish &&
+        !_hasDynamicCascadeCasters()) {
+      context.blackboard.set(kShadowMapBlackboardKey, plan.entries[0].tile!);
+      context.blackboard.set(kShadowAtlasLayoutBlackboardKey, layout);
+      final shadowUniform = _shadowUniform;
+      if (shadowUniform != null) {
+        context.blackboard.set(kShadowUniformBlackboardKey, shadowUniform);
+      }
+      return;
+    }
     // Always keep opaque shadow depth in fp32 (never fp16): the far cascade's
     // orthographic depth range spans hundreds of world units, and fp16's
     // ~11-bit mantissa quantizes window-space depth into steps coarser than
@@ -334,6 +372,7 @@ class ShadowPass extends RenderGraphPass {
       ShadowCasterFilter filter = ShadowCasterFilter.all,
       int casterChannelMask = 0xFF,
       List<Plane> receiverPlanes = const [],
+      bool siteBias = false,
     }) {
       renderPass.setViewport(_viewport(tile));
       final encoder = ShadowEncoder(
@@ -345,6 +384,8 @@ class ShadowPass extends RenderGraphPass {
         filter: filter,
         casterChannelMask: casterChannelMask,
         receiverPlanes: receiverPlanes,
+        siteBias: siteBias,
+        minCasterSize: siteBias ? _siteMinCasterSize : 0.0,
       );
       _renderScene.cull(
         encoder.frustum,
@@ -377,6 +418,8 @@ class ShadowPass extends RenderGraphPass {
             filter: ShadowCasterFilter.dynamicOnly,
             casterChannelMask: _casterChannelMask,
             receiverPlanes: _receiverPlanesFor(c),
+            siteBias: _siteShadow,
+            minCasterSize: _siteMinCasterSize,
           );
           for (final item in _renderScene.items) {
             encoder.submit(item);
@@ -396,6 +439,7 @@ class ShadowPass extends RenderGraphPass {
           _casterFaces,
           casterChannelMask: _casterChannelMask,
           receiverPlanes: _receiverPlanesFor(c),
+          siteBias: _siteShadow,
         );
       }
       if (useColoredAtlas) {
@@ -553,6 +597,8 @@ class ShadowPass extends RenderGraphPass {
             ? ShadowCasterFilter.all
             : ShadowCasterFilter.staticOnly,
         casterChannelMask: _casterChannelMask,
+        siteBias: _siteShadow,
+        minCasterSize: _siteMinCasterSize,
       );
       final deferred = deferredPipelineBuilds;
       _renderScene.cull(encoder.frustum, encoder.submitCulled);
@@ -562,6 +608,21 @@ class ShadowPass extends RenderGraphPass {
       // the next frame rather than reuse it.
       if (deferredPipelineBuilds > deferred) entry.hasContent = false;
     }
+  }
+
+  /// Whether any item would draw as a dynamic caster into a cascade tile
+  /// (the view-independent test; culling only removes more).
+  bool _hasDynamicCascadeCasters() {
+    for (final item in _renderScene.items) {
+      if (shadowCasterAccepted(
+        item,
+        ShadowCasterFilter.dynamicOnly,
+        _casterChannelMask,
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static gpu.Viewport _viewport(ShadowAtlasTile tile) =>

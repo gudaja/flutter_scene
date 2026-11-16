@@ -1334,6 +1334,12 @@ class PhysicallyBasedMaterial extends Material {
       noShadowName: 'StandardTextNoShadowFragment',
       noShadowCubeName: 'StandardTextNoShadowCubeFragment',
     );
+    if (!lightmapped) {
+      setSiteShadowFragmentShaderNames(
+        'StandardSiteFragment',
+        cubeName: 'StandardSiteCubeFragment',
+      );
+    }
   }
 
   @override

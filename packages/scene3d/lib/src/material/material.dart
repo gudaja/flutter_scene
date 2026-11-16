@@ -20,6 +20,7 @@ import 'package:scene3d/src/material/dfg_lut_data.dart';
 import 'package:scene_core/src/shader_variants/shader_key.dart';
 import 'package:scene_core/src/shader_variants/shader_variant_set.dart';
 import 'package:scene3d/src/material/environment.dart';
+import 'package:scene3d/src/engine_shader_libraries.dart';
 import 'package:scene3d/src/material/fragment_variants.dart';
 import 'package:scene3d/src/material/shader_features.dart';
 import 'package:scene3d/src/material/instance_attributes.dart';
@@ -642,6 +643,7 @@ abstract class Material {
   // Replaces the main variant, with [bits] as its features.
   void _setMainVariant(int bits, Object value) {
     _variantFamily = null;
+    _siteShaders = null;
     _declaredVariants.remove(_mainVariantBits);
     for (final twin in _namedTwinBits) {
       _declaredVariants.remove(twin);
@@ -715,6 +717,24 @@ abstract class Material {
       _declaredVariants[_cubeBit] = noShadowCubeName;
       _namedTwinBits.add(_cubeBit);
     }
+  }
+
+  _SiteShadowFragmentShaders? _siteShaders;
+
+  /// Assigns the `FLUTTER_SCENE_SITE_SHADOW` twins of the generic full-tier
+  /// shadowed entries (`StandardFragment` and `StandardCubeFragment`) (WR-77),
+  /// by name from the engine's libraries. [setFragmentShader] and
+  /// [setFragmentShaderName] clear them. Drawn in place of a variant of the
+  /// full lighting tier that samples the shadow atlas, with no material
+  /// features (no lightmap, parallax, text or debug views), while the frame's
+  /// shadow is a site shadow map ([Lighting.siteShadow]); same binding
+  /// interface. A lean variant, when the frame allows one, still wins.
+  @internal
+  void setSiteShadowFragmentShaderNames(
+    String name, {
+    required String cubeName,
+  }) {
+    _siteShaders = _SiteShadowFragmentShaders(name, cubeName);
   }
 
   /// Assigns the text variants of this material's shaders, by name from
@@ -878,9 +898,15 @@ abstract class Material {
     if (variants == null) {
       throw Exception('Fragment shader has not been set');
     }
-    return variants.shaderOf(
-      variants.resolve(_neededShaderFeatureBits(lighting, variants)),
+    final variant = variants.resolve(
+      _neededShaderFeatureBits(lighting, variants),
     );
+    final site = _siteShaders;
+    if (site != null && lighting.siteShadow) {
+      final shader = site.replacing(variant.features.lane0);
+      if (shader != null) return shader;
+    }
+    return variants.shaderOf(variant);
   }
 
   /// The vertex shader this material supplies for a geometry's [variant]
@@ -1300,4 +1326,40 @@ abstract class Material {
     gpu.Shader shader,
     TransientWriter transientsBuffer,
   ) {}
+}
+
+// The site-shadow twins of the generic full-tier shadowed standard entries
+// (WR-77), resolved on first use; null when the libraries lack them.
+class _SiteShadowFragmentShaders {
+  _SiteShadowFragmentShaders(this._name, this._cubeName);
+
+  final String _name;
+  final String _cubeName;
+
+  gpu.Shader? _base;
+  gpu.Shader? _cube;
+
+  // A variant the twins stand in for samples the shadow atlas, carries every
+  // feature of the full lighting tier, and no material feature or debug view.
+  static final int _excluded =
+      ShaderFeature3D.text.bit |
+      ShaderFeature3D.lightmap.bit |
+      ShaderFeature3D.parallaxOcclusion.bit |
+      ShaderFeature3D.transmission.bit |
+      ShaderFeature3D.debugViews.bit |
+      physicalExtensionFeatureBits;
+
+  /// The twin drawn in place of a resolved variant carrying the first-lane
+  /// [bits], or null to keep that variant.
+  gpu.Shader? replacing(int bits) {
+    if ((bits & ShaderFeature3D.shadows.bit) == 0 ||
+        (bits & _excluded) != 0 ||
+        (bits & leanLightingFeatureBits) != leanLightingFeatureBits) {
+      return null;
+    }
+    if ((bits & ShaderFeature3D.radianceCube.bit) != 0) {
+      return _cube ??= engineShaderLibraryFor(_cubeName)?[_cubeName];
+    }
+    return _base ??= engineShaderLibraryFor(_name)?[_name];
+  }
 }

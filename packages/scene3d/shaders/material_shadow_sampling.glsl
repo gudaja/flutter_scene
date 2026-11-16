@@ -11,6 +11,66 @@
 #define SHADOW_TEXEL_SIZE frag_info.shadow_texel_size
 #include <directional_shadow.glsl>
 
+#ifdef FLUTTER_SCENE_SITE_SHADOW
+// WR-77 site shadow map (DirectionalLight.shadowSiteBounds): the atlas's first
+// tile is one fixed orthographic map over the whole site, so the lookup is one
+// matrix, a constant depth bias, and a 1- or 4-texel compare (approach from
+// Abyssal Garden's shUV/shadow1/shadow4, MIT, Noniv). The caster pass already
+// added the slope-scaled bias, so there is no normal-offset bias here; there
+// is no cascade selection and no distance fade either. Outside the tile reads
+// as lit. Alpha-masked materials (grass cards, leaves) and fragments beyond
+// kSiteShadowNearDepth take a single texel; the rest a 2x2 bilinear compare.
+// The light's shadowStrength (camera_position.w) fades toward lit as in the
+// cascaded lookup.
+const highp float kSiteShadowNearDepth = 25.0;
+
+float SampleShadow(highp vec3 world_pos, vec3 n) {
+  highp vec3 proj =
+      (frag_info.light_space_matrix[0] * vec4(world_pos, 1.0)).xyz;
+  highp vec2 uv = proj.xy * 0.5 + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z > 1.0) {
+    return 1.0;
+  }
+  highp float receiver_depth =
+      proj.z - frag_info.shadow_bias / (7.0 * frag_info.cascade_box_sizes[0]);
+  // The site twin is drawn only with no spot or point tiles, so the atlas
+  // holds the site tile alone.
+  highp vec2 extent = frag_info.shadow_atlas_params.yz;
+  highp float texel = frag_info.shadow_texel_size;
+  float shadow;
+  if (frag_info.alpha_mode == 1.0 ||
+      GetFragmentViewDepth() > kSiteShadowNearDepth) {
+    highp float d =
+        textureLod(shadow_map, AtlasUv(uv, vec2(0.0), extent), 0.0).r;
+    shadow = receiver_depth <= d ? 1.0 : 0.0;
+  } else {
+    // 2x2 bilinear PCF: four texels, weights from the fractional position in
+    // the tile (stored top-down, so V flips).
+    highp vec2 tile_tex = vec2(uv.x, 1.0 - uv.y) / texel - vec2(0.5);
+    highp vec2 base = floor(tile_tex);
+    highp vec2 f = tile_tex - base;
+    highp vec2 a00 = (base + vec2(0.5)) * texel * extent;
+    highp vec2 step_uv = vec2(texel) * extent;
+    float s00 = receiver_depth <= textureLod(shadow_map, a00, 0.0).r ? 1.0 : 0.0;
+    float s10 =
+        receiver_depth <=
+                textureLod(shadow_map, a00 + vec2(step_uv.x, 0.0), 0.0).r
+            ? 1.0
+            : 0.0;
+    float s01 =
+        receiver_depth <=
+                textureLod(shadow_map, a00 + vec2(0.0, step_uv.y), 0.0).r
+            ? 1.0
+            : 0.0;
+    float s11 = receiver_depth <= textureLod(shadow_map, a00 + step_uv, 0.0).r
+                    ? 1.0
+                    : 0.0;
+    shadow = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+  }
+  return mix(1.0, shadow, clamp(frag_info.camera_position.w, 0.0, 1.0));
+}
+#else  // !FLUTTER_SCENE_SITE_SHADOW
+
 // Samples the caster depth for the soft-shadow blocker search, with the
 // same tile mapping as ShadowTap and no comparison.
 highp float ShadowTapDepth(vec2 p, float ca, float sa, highp float radius,
@@ -377,6 +437,7 @@ float SampleShadow(highp vec3 world_pos, vec3 n) {
   float shadow = shadow_sum + (1.0 - weight);
   return mix(shadow, 1.0, fade);
 }
+#endif  // !FLUTTER_SCENE_SITE_SHADOW
 
 // Samples RGB shadow transmittance from colored translucent casters stored in
 // companion cascade tiles (indices count..2*count-1) when
@@ -644,7 +705,7 @@ float EvaluateSpotCookie(int light_row, highp vec3 world_pos) {
 }
 #endif  // punctual fetch helpers
 
-#ifndef FLUTTER_SCENE_SKIP_SHADOWS
+#if !defined(FLUTTER_SCENE_SKIP_SHADOWS) && !defined(FLUTTER_SCENE_SITE_SHADOW)
 // Analytical receiver-plane depth gradient (dz/du, dz/dv) in spot-tile UV space
 // for a perspective shadow matrix `m`, NDC point `proj`, and smooth geometric
 // normal `n`. Keeps wide soft-shadow PCF kernels acne-free on tilted surfaces

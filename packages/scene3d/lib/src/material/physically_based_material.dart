@@ -1665,6 +1665,12 @@ class PhysicallyBasedMaterial extends Material {
           ? _lightmapFamily
           : _standardFamily,
     );
+    if (!lightmapped) {
+      setSiteShadowFragmentShaderNames(
+        'StandardSiteFragment',
+        cubeName: 'StandardSiteCubeFragment',
+      );
+    }
   }
 
   @override

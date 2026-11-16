@@ -56,6 +56,11 @@ class SpotShadowInfo {
 /// render the same frame with and without sharing.
 bool debugDisableSharedShadowTiles = false;
 
+/// Forces a single cached directional tile that fills the atlas (a site
+/// shadow map, WR-77) through the per-frame atlas composite instead of
+/// publishing the tile as the atlas, so parity tests can render both.
+bool debugDisableSiteShadowTilePublish = false;
+
 /// One frame's shadow atlas, shared by the views that can sample the same
 /// tiles: a frame's texture views and its screen view, or the views of one
 /// render group.
@@ -141,7 +146,11 @@ class ShadowPass extends RenderGraphPass {
     bool hasColoredShadowCasters = false,
     bool onDemandStaticOnly = false,
     Camera? canvasCamera,
+    bool siteShadow = false,
+    double siteMinCasterSize = 0.0,
   }) : _canvasCamera = canvasCamera,
+       _siteShadow = siteShadow,
+       _siteMinCasterSize = siteShadow ? siteMinCasterSize : 0.0,
        _renderScene = renderScene,
        _cascades = cascades,
        _cascadeReceiverPlanes = cascadeReceiverPlanes,
@@ -163,6 +172,11 @@ class ShadowPass extends RenderGraphPass {
 
   final RenderScene _renderScene;
   final List<ShadowCascade> _cascades;
+
+  // WR-77: the cascade is a site shadow map, whose casters write a
+  // slope-biased depth (spot and point tiles keep the plain depth).
+  final bool _siteShadow;
+  final double _siteMinCasterSize;
 
   // The view camera cut out canvas layers are drawn for, which places
   // billboards and 2D camera offsets the same way for their shadows. None
@@ -307,6 +321,7 @@ class ShadowPass extends RenderGraphPass {
         _pointShadows == null &&
         !_hasColoredShadowCasters &&
         _directionalFilter != DirectionalShadowFilter.vsm &&
+        !debugDisableSiteShadowTilePublish &&
         (_onDemandStaticOnly || !_hasDynamicCasters())) {
       _publishAtlas(context, cached, deferredBefore);
       return;
@@ -368,6 +383,7 @@ class ShadowPass extends RenderGraphPass {
       ShadowCasterFilter filter = ShadowCasterFilter.all,
       int casterChannelMask = 0xFF,
       List<Plane> receiverPlanes = const [],
+      bool siteBias = false,
     }) {
       renderPass.setViewport(_viewport(tile));
       final encoder = ShadowEncoder(
@@ -379,6 +395,8 @@ class ShadowPass extends RenderGraphPass {
         filter: filter,
         casterChannelMask: casterChannelMask,
         receiverPlanes: receiverPlanes,
+        siteBias: siteBias,
+        minCasterSize: siteBias ? _siteMinCasterSize : 0.0,
       );
       _renderScene.cull(
         encoder.frustum,
@@ -411,6 +429,8 @@ class ShadowPass extends RenderGraphPass {
             filter: ShadowCasterFilter.dynamicOnly,
             casterChannelMask: _casterChannelMask,
             receiverPlanes: _receiverPlanesFor(c),
+            siteBias: _siteShadow,
+            minCasterSize: _siteMinCasterSize,
           );
           for (final item in _renderScene.items) {
             encoder.submit(item);
@@ -430,6 +450,7 @@ class ShadowPass extends RenderGraphPass {
           _casterFaces,
           casterChannelMask: _casterChannelMask,
           receiverPlanes: _receiverPlanesFor(c),
+          siteBias: _siteShadow,
         );
       }
       if (useColoredAtlas) {
@@ -653,6 +674,8 @@ class ShadowPass extends RenderGraphPass {
             ? ShadowCasterFilter.all
             : ShadowCasterFilter.staticOnly,
         casterChannelMask: _casterChannelMask,
+        siteBias: _siteShadow,
+        minCasterSize: _siteMinCasterSize,
       );
       final deferred = deferredPipelineBuilds;
       _renderScene.cull(encoder.frustum, encoder.submitCulled);

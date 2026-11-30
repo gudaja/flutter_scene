@@ -1894,6 +1894,11 @@ base class Scene implements SceneGraph {
   /// casters still draw every frame on top.
   bool cachePointShadows = true;
 
+  /// Most point lights whose cached faces are kept, casting or not (a light
+  /// hidden while the camera moves returns without a re-render). Each costs
+  /// `1.5 * tile^2 * 4` bytes of color.
+  int pointShadowCacheCapacity = kMaxPointShadows;
+
   // Created the first frame a point light casts with static casters around.
   PointShadowCache? _pointShadowCache;
 
@@ -3597,7 +3602,8 @@ base class Scene implements SceneGraph {
               pointShadowFrame != null &&
                   hasStaticShadowCasters &&
                   cachePointShadows
-              ? (_pointShadowCache ??= PointShadowCache())
+              ? ((_pointShadowCache ??= PointShadowCache())
+                  ..capacity = pointShadowCacheCapacity)
               : null,
           staticShadowSignature: staticShadowSignature,
           cachePlan: shadowCachePlan,

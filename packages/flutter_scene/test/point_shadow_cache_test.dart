@@ -74,16 +74,25 @@ void main() {
     ]);
   });
 
-  test('a light that stops casting is dropped and re-renders on return', () {
-    final cache = PointShadowCache();
+  test('a light hidden for a while returns without a re-render; past '
+      'capacity the least recently cast is evicted', () {
+    final cache = PointShadowCache()..capacity = 2;
     final a = _point(Vector3(1, 2.4, 0));
     final b = _point(Vector3(4, 2.4, 0));
+    final c = _point(Vector3(7, 2.4, 0));
     _frame(cache, [a, b]);
-    b.light.castsShadow = false;
+    b.light.castsShadow = false; // hidden (e.g. while the camera moves)
     expect(_frame(cache, [a, b]), [false]);
-    expect(cache.entryCount, 1);
+    expect(cache.entryCount, 2);
     b.light.castsShadow = true;
-    expect(_frame(cache, [a, b]), [false, true]);
+    expect(_frame(cache, [a, b]), [false, false], reason: 'kept, no refresh');
+    // c casts instead of a: a (least recently cast) is evicted at capacity 2.
+    a.light.castsShadow = false;
+    expect(_frame(cache, [a, b, c]), [false, true]);
+    expect(cache.entryCount, 2);
+    a.light.castsShadow = true;
+    c.light.castsShadow = false;
+    expect(_frame(cache, [a, b, c]), [true, false]);
   });
 
   test('an entry whose refresh was abandoned renders again', () {

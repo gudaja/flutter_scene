@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_scene/src/components/point_light_component.dart';
 import 'package:flutter_scene/src/gpu/gpu.dart' as gpu;
 import 'package:flutter_scene/src/light.dart' show ShadowCasterFaces;
@@ -64,15 +66,19 @@ class PointShadowCacheEntry {
 /// per-light tiles only when the light's [PointShadowKey] changes (static
 /// caster set, light position, range, near plane, caster faces or channels,
 /// tile resolution); every frame copies the tiles into the atlas and draws
-/// just the dynamic casters on top, as the directional cascades do. Entries
-/// of lights that stop casting are dropped at once, so the cache holds no
-/// more than the frame's casters (`2.5 * tile^2 * 4` bytes per light, plus
-/// one shared refresh depth of one tile).
+/// just the dynamic casters on top, as the directional cascades do. A light
+/// that stops casting (hidden while the camera moves, say) keeps its entry
+/// while the cache holds at most [capacity] lights, so it returns without a
+/// re-render; past that the least recently cast go first. Each light costs
+/// `1.5 * tile^2 * 4` bytes, plus two shared refresh depths.
 class PointShadowCache {
   final Map<PointLightComponent, PointShadowCacheEntry> _entries = {};
   int _depthResolution = 0;
   gpu.Texture? _tileDepth;
   gpu.Texture? _tileDepthHalf;
+
+  /// Most lights kept, casting or not (never fewer than a frame's casters).
+  int capacity = kMaxPointShadows;
 
   /// Number of point-face refreshes (one per light re-render), for tests.
   int refreshCount = 0;
@@ -81,17 +87,18 @@ class PointShadowCache {
   int get entryCount => _entries.length;
 
   /// The entry for each of [casters] (parallel list) and, per caster,
-  /// whether it must render its static faces this frame. Drops the entries
-  /// of lights no longer among [casters] and every tile on a resolution
+  /// whether it must render its static faces this frame. Evicts the least
+  /// recently cast entries past [capacity] and every tile on a resolution
   /// change.
   List<(PointShadowCacheEntry, bool)> plan(
     List<PointLightComponent> casters,
     List<PointShadowKey> keys,
   ) {
-    _entries.removeWhere((light, _) => !casters.contains(light));
     final out = <(PointShadowCacheEntry, bool)>[];
     for (var i = 0; i < casters.length; i++) {
-      final entry = _entries.putIfAbsent(casters[i], PointShadowCacheEntry.new);
+      // Re-inserted last: the map's order is least recently cast first.
+      final entry = _entries.remove(casters[i]) ?? PointShadowCacheEntry();
+      _entries[casters[i]] = entry;
       final key = keys[i];
       if (entry.key != null &&
           entry.key!.tileResolution != key.tileResolution) {
@@ -107,6 +114,10 @@ class PointShadowCache {
         refreshCount++;
       }
       out.add((entry, refresh));
+    }
+    final keep = math.max(capacity, casters.length);
+    while (_entries.length > keep) {
+      _entries.remove(_entries.keys.first);
     }
     return out;
   }

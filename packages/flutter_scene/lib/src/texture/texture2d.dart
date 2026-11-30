@@ -1,3 +1,4 @@
+import 'dart:typed_data' show Uint16List;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show internal;
@@ -168,6 +169,39 @@ class Texture2D implements TextureSource {
     ),
     sampling.toSamplerOptions(),
   );
+
+  /// Builds a single-level `r16g16b16a16Float` texture from half-float bit
+  /// patterns [halfPixels] (RGBA, row-major, 4 halves per texel) of [width] x
+  /// [height] — for CPU-generated images that 8-bit storage would band (a
+  /// baked sky panorama). The values are sampled as stored (no sRGB decode),
+  /// so the caller picks the encoding. There is no mip chain (the generator
+  /// is 8-bit); [sampling] only sets filters and wrapping.
+  ///
+  /// Every backend already uploads `r16g16b16a16Float` from the CPU (the DFG
+  /// table, radiance atlases); the format is filterable on Vulkan, Metal,
+  /// OpenGL ES 3.0 and WebGL2.
+  static Texture2D fromHalfPixels(
+    Uint16List halfPixels,
+    int width,
+    int height, {
+    TextureSampling sampling = const TextureSampling(mipmaps: false),
+  }) {
+    if (halfPixels.length != width * height * 4) {
+      throw ArgumentError(
+        'Half pixel data must hold ${width * height * 4} halves, '
+        'got ${halfPixels.length}.',
+      );
+    }
+    final texture = gpu.gpuContext.createTexture(
+      gpu.StorageMode.hostVisible,
+      width,
+      height,
+      format: gpu.PixelFormat.r16g16b16a16Float,
+      enableRenderTargetUsage: false,
+    );
+    texture.overwrite(ByteData.sublistView(halfPixels));
+    return Texture2D._(texture, sampling.toSamplerOptions());
+  }
 
   /// This texture's GPU image sampled with [sampler] instead (for example a
   /// glTF sampler's wrap and filter modes). The GPU texture is shared.

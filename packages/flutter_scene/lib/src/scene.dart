@@ -105,6 +105,7 @@ import 'depth_of_field.dart';
 import 'render/dof_pass.dart';
 import 'material/shadow_catcher_material.dart';
 import 'render/shadow_catcher_bake_pass.dart';
+import 'render/point_shadow_cache.dart';
 import 'render/shadow_cache.dart';
 import 'render/shadow_pass.dart';
 import 'render/shadow_receiver_culling.dart';
@@ -846,6 +847,7 @@ base class Scene implements SceneGraph {
     _punctualLightBuffer.releaseTextures();
     _autoExposureState = null;
     _directionalShadowCache = null;
+    _pointShadowCache = null;
     _ssgiHistoryColor = null;
     _ssgiHistoryViewProjection = null;
     _probeCapturePool?.clear();
@@ -869,6 +871,7 @@ base class Scene implements SceneGraph {
     if (_irradianceField.layout != null) 'irradiance',
     if (_autoExposureState != null) 'autoExposure',
     if (_directionalShadowCache != null) 'shadowCache',
+    if (_pointShadowCache != null) 'pointShadowCache',
     if (_ssgiHistoryColor != null) 'ssgi',
     if (_punctualLightBuffer.debugHoldsTextures) 'punctualLights',
     if (_probeCapturePool != null) 'probe',
@@ -1883,6 +1886,19 @@ base class Scene implements SceneGraph {
   // first frame any visible caster is `shadowStatic` and dropped when none
   // are (or the light stops casting). See DirectionalShadowCache.
   DirectionalShadowCache? _directionalShadowCache;
+
+  /// Whether shadow-casting point lights keep their static casters' cube
+  /// faces across frames (LMP-2): the faces re-render only when the light
+  /// (position, range, near plane, caster faces or channels), the tile size,
+  /// or the static caster set changes, never for a camera move. Dynamic
+  /// casters still draw every frame on top.
+  bool cachePointShadows = true;
+
+  // Created the first frame a point light casts with static casters around.
+  PointShadowCache? _pointShadowCache;
+
+  /// The point shadow cache, for tests (null before any point caster).
+  PointShadowCache? get debugPointShadowCache => _pointShadowCache;
 
   @override
   void add(Node child) {
@@ -3577,6 +3593,13 @@ base class Scene implements SceneGraph {
           cameraPosition: camera.position,
           spotShadows: spotShadowFrame,
           pointShadows: pointShadowFrame,
+          pointCache:
+              pointShadowFrame != null &&
+                  hasStaticShadowCasters &&
+                  cachePointShadows
+              ? (_pointShadowCache ??= PointShadowCache())
+              : null,
+          staticShadowSignature: staticShadowSignature,
           cachePlan: shadowCachePlan,
           shared:
               cascades.isEmpty &&

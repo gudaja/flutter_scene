@@ -3,8 +3,8 @@ import 'package:vector_math/vector_math.dart';
 import 'package:flutter_scene/src/components/point_light_component.dart';
 import 'package:flutter_scene/src/light.dart' show ShadowCasterFaces;
 
-// TODO(point-shadow-cache): point faces re-render every caster every frame;
-// route static casters through cached tiles like the directional cascades.
+// Static casters' faces are cached across frames (PointShadowCache, LMP-2):
+// only a changed light or static caster set re-renders them.
 /// The most point lights that can cast a shadow at once. Each costs six
 /// perspective depth passes and two tiles in the shared shadow atlas (the six
 /// quarter-resolution cube faces pack four to a tile), so the count is capped;

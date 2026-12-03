@@ -106,6 +106,66 @@ enum DirectionalShadowFilter {
 /// radius [shadowSoftness], and shadowing fades back to lit at the far
 /// edge over [shadowFadeRange]. Cascaded shadows require the scene to
 /// render with a perspective projection.
+/// Parameters of a cloud layer's shadow under a [DirectionalLight]
+/// ([DirectionalLight.cloudShadow]).
+///
+/// A fragment at world (x, z) reads a value-noise fbm at the plane point
+/// `(x * scaleX + offsetX, z * scaleZ + offsetZ)`; the density is
+/// `smoothstep(threshold - softness, threshold + softness, fbm)`, the cloud
+/// opacity `clamp(density * gain + bias, 0, 1)` and the light's visibility
+/// `1 - strength * (1 - exp(-4.5 * opacity))`. Only the first [octaves] of
+/// five octaves are evaluated, the rest read as their mean.
+/// {@category Lighting and environment}
+class CloudShadow {
+  CloudShadow({
+    this.scaleX = 0.0,
+    this.scaleZ = 0.0,
+    this.offsetX = 0.0,
+    this.offsetZ = 0.0,
+    this.threshold = 0.5,
+    this.softness = 0.05,
+    this.gain = 1.0,
+    this.bias = 0.0,
+    this.strength = 0.0,
+    this.octaves = 3,
+  });
+
+  /// World x/z to cloud-plane units (sign included, e.g. a mirrored axis).
+  double scaleX, scaleZ;
+
+  /// Cloud-plane offset (sun direction, layer height, wind drift).
+  double offsetX, offsetZ;
+
+  /// Coverage threshold and edge half-width in fbm units (0..1).
+  double threshold, softness;
+
+  /// Opacity of the density: `density * gain + bias`.
+  double gain, bias;
+
+  /// Shadow strength 0..1 (0 disables: no noise is evaluated).
+  double strength;
+
+  /// Evaluated fbm octaves (1..5).
+  int octaves;
+
+  /// Writes the three `FragInfo` vec4s (`cloud_shadow`,
+  /// `cloud_shadow_offset`, `cloud_shadow_params`) at [at].
+  void packInto(List<double> out, int at) {
+    out[at] = scaleX;
+    out[at + 1] = scaleZ;
+    out[at + 2] = threshold;
+    out[at + 3] = softness;
+    out[at + 4] = offsetX;
+    out[at + 5] = offsetZ;
+    out[at + 6] = gain;
+    out[at + 7] = bias;
+    out[at + 8] = strength;
+    out[at + 9] = octaves.toDouble();
+    out[at + 10] = 0.0;
+    out[at + 11] = 0.0;
+  }
+}
+
 /// {@category Lighting and environment}
 class DirectionalLight {
   /// Default world-space travel direction for scene-level lights.
@@ -253,6 +313,13 @@ class DirectionalLight {
   /// and tufts, as Abyssal Garden drops pebbles on its lower tiers). `0`
   /// (the default) keeps every caster. Ignored for camera-fitted cascades.
   double shadowSiteMinCasterSize = 0.0;
+
+  /// A drifting cloud layer that dims this light's direct contribution on
+  /// every lit material (`cloud_shadow.glsl`), or null (the default) for
+  /// none. Mutable: move [CloudShadow.offsetX]/[CloudShadow.offsetZ] each
+  /// frame for wind drift; the values are packed per draw, nothing is baked.
+  /// {@category Lighting and environment}
+  CloudShadow? cloudShadow;
 
   /// Pixel resolution of the (square) shadow map. With cascades this is
   /// the resolution of each cascade's tile.

@@ -194,8 +194,18 @@ uniform FragInfo {
   // tiles' edge over the cascade tile edge when they render smaller (0 when
   // every atlas tile is one size; see LampTileUv).
   highp vec4 camera_position;
+  // Cloud shadow (DirectionalLight.cloudShadow; cloud_shadow.glsl). xy: world
+  // xz -> cloud-plane scale per axis, z: coverage threshold, w: edge
+  // softness. offset xy: plane offset (sun direction, height and wind drift
+  // folded in); z, w: opacity gain and bias of the density. params x: shadow
+  // strength (0 disables), y: evaluated octave count. zw unused.
+  highp vec4 cloud_shadow;
+  highp vec4 cloud_shadow_offset;
+  highp vec4 cloud_shadow_params;
 }
 frag_info;
+
+#include <cloud_shadow.glsl>
 
 #include <view_projection.glsl>
 

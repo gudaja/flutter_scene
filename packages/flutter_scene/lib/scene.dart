@@ -250,6 +250,7 @@ export 'src/splats/splat_data.dart' show SplatColorSpace, SplatData;
 export 'src/instanced_mesh.dart' show InstancedMesh;
 export 'src/light.dart'
     show
+        CloudShadow,
         DirectionalLight,
         DirectionalShadowFilter,
         Lighting,

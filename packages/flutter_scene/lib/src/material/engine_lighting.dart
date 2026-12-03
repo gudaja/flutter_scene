@@ -34,9 +34,13 @@ class EngineLightingUniforms {
   /// 160..163, `ssao_lighting` at 164..167, `model_scale` at 168..171,
   /// `dielectric_f0` at 172..175, the five irradiance-field vec4s at
   /// 176..195, `froxel_grid` at 196..199, `view_projection` at 200..203, and
-  /// `camera_position` at 204..207). See the layout map in the
-  /// implementation.
-  static const fragInfoFloatCount = 208;
+  /// `camera_position` at 204..207, then the cloud shadow's three vec4s at
+  /// 208..219). See the layout map in the implementation.
+  static const fragInfoFloatCount = 220;
+
+  /// Index of the first cloud-shadow vec4 (`cloud_shadow`), see
+  /// [CloudShadow.packInto].
+  static const cloudShadowIndex = 208;
 
   /// Index of the `dielectric_f0` vec4 in `FragInfo`. [packInto] writes the
   /// standard 0.04 dielectric reflectance; a material with a non-default
@@ -296,6 +300,14 @@ class EngineLightingUniforms {
     // cascade tile edge when they render smaller (0 = one size; see
     // LampTileUv in material_shadow_sampling.glsl).
     fragInfo[207] = lighting.punctualShadowTileScale;
+    // cloud_shadow [208..219]: the light's drifting cloud layer; strength
+    // (cloud_shadow_params.x) 0 for none or a node outside its channels.
+    final clouds = light?.cloudShadow;
+    if (clouds != null && clouds.strength > 0.0) {
+      clouds.packInto(fragInfo, cloudShadowIndex);
+    } else {
+      fragInfo.fillRange(cloudShadowIndex, cloudShadowIndex + 12, 0.0);
+    }
     // spot_shadow_params [12..15] (more of the unused SH region): the shared
     // spot-shadow parameters. x is the total non-cascade tile count (spot
     // tiles then point-shadow tiles); 0 disables both spot and point shadow

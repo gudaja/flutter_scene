@@ -505,6 +505,10 @@ highp vec4 EvaluateLighting(MaterialInputs material) {
     shadow = min(shadow, ssao_sample.g);
   }
 #endif
+#ifndef FLUTTER_SCENE_NO_DIRECTIONAL_LIGHT
+  // Drifting cloud shadow on the sun (cloud_shadow.glsl; off by default).
+  shadow *= CloudShadow(v_position);
+#endif
   float sun_visibility = facing * shadow;
 
   vec3 camera_normal = GetViewDirection();

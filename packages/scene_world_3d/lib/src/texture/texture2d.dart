@@ -393,7 +393,7 @@ class Texture2D implements TextureSource {
     String assetPath, {
     TextureContent content = TextureContent.color,
     TextureSampling sampling = const TextureSampling(),
-    AssetBundle? bundle,
+    AssetSource? bundle,
     int? maxSize,
   }) async => fromKtx2Bytes(
     await bytesFromAsset(assetPath, bundle: bundle),

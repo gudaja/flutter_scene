@@ -7,6 +7,7 @@ import 'package:scene_world_3d/src/render/render_pass_compat.dart';
 import 'package:scene_world_3d/src/light.dart';
 import 'package:scene_world_3d/src/material/material.dart';
 import 'package:scene_world_3d/src/render/point_shadow.dart';
+import 'package:scene_world_3d/src/render/point_shadow_cache.dart';
 import 'package:scene_world_3d/src/render/render_graph.dart';
 import 'package:scene_world_3d/src/render/render_scene.dart';
 import 'package:scene_world_3d/src/render/shadow_atlas_layout.dart';
@@ -54,6 +55,10 @@ class SpotShadowInfo {
 /// Forces every view to render its own shadow atlas, so parity tests can
 /// render the same frame with and without sharing.
 bool debugDisableSharedShadowTiles = false;
+
+/// Allocates and renders the shadow atlas even when no caster would draw into
+/// it, so parity tests can render both against the placeholder (WR-88b).
+bool debugAlwaysAllocateShadowAtlas = false;
 
 /// Forces a site shadow map (WR-77) through the per-frame atlas composite
 /// instead of publishing its cached tile, so parity tests can render both.
@@ -143,7 +148,11 @@ class ShadowPass extends RenderGraphPass {
     Camera? canvasCamera,
     bool siteShadow = false,
     double siteMinCasterSize = 0.0,
-  }) : _canvasCamera = canvasCamera,
+    PointShadowCache? pointCache,
+    int staticShadowSignature = 0,
+  }) : _pointCache = pointCache,
+       _staticShadowSignature = staticShadowSignature,
+       _canvasCamera = canvasCamera,
        _siteShadow = siteShadow,
        _siteMinCasterSize = siteShadow ? siteMinCasterSize : 0.0,
        _renderScene = renderScene,
@@ -166,6 +175,10 @@ class ShadowPass extends RenderGraphPass {
 
   final RenderScene _renderScene;
   final List<ShadowCascade> _cascades;
+
+  // LMP-2: cached static point faces (null = every face renders per frame).
+  final PointShadowCache? _pointCache;
+  final int _staticShadowSignature;
 
   // WR-77: the cascade is a site shadow map, whose casters write a
   // slope-biased depth (spot and point tiles keep the plain depth).
@@ -289,6 +302,32 @@ class ShadowPass extends RenderGraphPass {
     }
     final deferredBefore = deferredPipelineBuilds;
     final plan = _cachePlan;
+    final layout = _layout;
+    // No caster at all: every texel of the atlas would hold the clear value
+    // (lit), which a white placeholder reads the same, so neither the atlas
+    // nor the cached tiles are allocated. The tiles a plan asked to refresh
+    // render once a caster appears (WR-88b).
+    if (_spotShadows == null &&
+        _pointShadows == null &&
+        !debugAlwaysAllocateShadowAtlas &&
+        !_renderScene.canvas.hasShadowCasters &&
+        !_hasCascadeCasters()) {
+      if (plan != null) {
+        for (final refresh in plan.refreshes) {
+          refresh.entry.hasContent = false;
+        }
+      }
+      context.blackboard.set(
+        kShadowMapBlackboardKey,
+        Material.getWhitePlaceholderTexture(),
+      );
+      context.blackboard.set(kShadowAtlasLayoutBlackboardKey, layout);
+      final shadowUniform = _shadowUniform;
+      if (shadowUniform != null) {
+        context.blackboard.set(kShadowUniformBlackboardKey, shadowUniform);
+      }
+      return;
+    }
     if (plan != null) {
       _renderStaticTiles(context, plan);
     }
@@ -297,7 +336,6 @@ class ShadowPass extends RenderGraphPass {
       _renderSpotCacheTiles(context, spotPlan);
     }
 
-    final layout = _layout;
     // WR-77: a site shadow map with no dynamic caster, spot, or point tile is
     // exactly its one cached tile, so that tile is published as the atlas:
     // no per-frame clear or tile copy (it re-renders only when the sun turns
@@ -323,6 +361,14 @@ class ShadowPass extends RenderGraphPass {
       }
       return;
     }
+    // LMP-2: cached static faces of the point lights, refreshed here (before
+    // the atlas buffer) for the lights whose key changed.
+    final pointPlan = _pointShadows == null ? null : _planPointTiles(context);
+    final dynamicPoints =
+        pointPlan != null &&
+        (_hasDynamicPointCasters(_pointShadows!) ||
+            _renderScene.canvas.hasShadowCasters);
+
     // Always keep opaque shadow depth in fp32 (never fp16): the far cascade's
     // orthographic depth range spans hundreds of world units, and fp16's
     // ~11-bit mantissa quantizes window-space depth into steps coarser than
@@ -335,7 +381,22 @@ class ShadowPass extends RenderGraphPass {
         _hasColoredShadowCasters &&
         _directionalFilter != DirectionalShadowFilter.vsm &&
         layout.cascadeTransmissionTiles.length >= _cascades.length;
-    final color = context.texturePool.acquire(
+    // Cached cascades without a dynamic caster, and no spot or point tile,
+    // only replay their tiles, which needs no depth: the atlas then renders
+    // without an atlas-sized depth attachment (WR-88b).
+    final dynamicCasters =
+        plan != null &&
+        !_onDemandStaticOnly &&
+        (_hasDynamicCascadeCasters() || _renderScene.canvas.hasShadowCasters);
+    final needsDepth =
+        (_cascades.isNotEmpty && (plan == null || dynamicCasters)) ||
+        useColoredAtlas ||
+        _spotShadows != null ||
+        (_pointShadows != null && (pointPlan == null || dynamicPoints));
+    // The atlas does not follow the output size, so it lives in the view's
+    // size-independent pool: a render scale that toggles keeps one copy.
+    final pool = context.texturePool.sizeIndependent;
+    final color = pool.acquire(
       TransientTextureDescriptor.color(
         width: layout.width,
         height: layout.height,
@@ -345,26 +406,30 @@ class ShadowPass extends RenderGraphPass {
         debugName: useColoredAtlas
             ? 'directional_shadow_map_colored'
             : 'directional_shadow_map',
+        // Backends cache a framebuffer per color texture, so the copy-only
+        // atlas keeps its own texture.
+        attachmentKey: needsDepth ? null : 'no_depth',
       ),
     );
-    final depth = context.texturePool.acquire(
-      TransientTextureDescriptor.depth(
-        width: layout.width,
-        height: layout.height,
-        format: gpu.gpuContext.defaultDepthStencilFormat,
-        debugName: 'directional_shadow_map_depth',
-      ),
-    );
+    final depth = needsDepth
+        ? pool.acquire(
+            TransientTextureDescriptor.depth(
+              width: layout.width,
+              height: layout.height,
+              format: gpu.gpuContext.defaultDepthStencilFormat,
+              debugName: 'directional_shadow_map_depth',
+            ),
+          )
+        : null;
     final target = gpu.RenderTarget.singleColor(
       gpu.ColorAttachment(
         texture: color,
         // White = depth 1.0 in .r => fragments no caster covers are lit.
         clearValue: Vector4(1.0, 1.0, 1.0, 1.0),
       ),
-      depthStencilAttachment: gpu.DepthStencilAttachment(
-        texture: depth,
-        depthClearValue: 1.0,
-      ),
+      depthStencilAttachment: depth == null
+          ? null
+          : gpu.DepthStencilAttachment(texture: depth, depthClearValue: 1.0),
     );
     final commandBuffer = context.beginCommandBuffer();
     final renderPass = commandBuffer.createRenderPass(target);
@@ -414,8 +479,14 @@ class ShadowPass extends RenderGraphPass {
     for (var c = 0; c < _cascades.length; c++) {
       final tile = layout.cascadeTiles[c];
       if (plan != null) {
-        _encodeTileCopy(renderPass, tile, plan.entries[c].tile!);
-        if (!_onDemandStaticOnly) {
+        _encodeTileCopy(
+          renderPass,
+          tile,
+          plan.entries[c].tile!,
+          writeDepth: needsDepth,
+        );
+        // Without a dynamic caster the composite draws nothing more.
+        if (dynamicCasters) {
           renderPass.setViewport(_viewport(tile));
           final encoder = ShadowEncoder(
             renderPass,
@@ -522,6 +593,36 @@ class ShadowPass extends RenderGraphPass {
       // rather than six. The quadrant placement must stay in lockstep with the
       // shader's face -> atlas mapping (SamplePointShadow).
       for (var s = 0; s < pointFrame.casters.length; s++) {
+        if (pointPlan != null) {
+          // LMP-2: replay the cached static faces, then only the dynamic
+          // casters draw on top (depth-tested against the replayed depth).
+          final tileA = layout.pointTiles[s * kPointShadowTilesPerLight];
+          final tileB = layout.pointTiles[s * kPointShadowTilesPerLight + 1];
+          final (entry, _) = pointPlan[s];
+          _encodeCopy(
+            renderPass,
+            gpu.Viewport(
+              x: tileA.x,
+              y: tileA.y,
+              width: tileA.size,
+              height: tileA.size,
+            ),
+            entry.tileA!,
+            writeDepth: needsDepth,
+          );
+          _encodeCopy(
+            renderPass,
+            gpu.Viewport(
+              x: tileB.x,
+              y: tileB.y,
+              width: tileB.size,
+              height: tileB.size ~/ 2,
+            ),
+            entry.tileB!,
+            writeDepth: needsDepth,
+          );
+          if (!dynamicPoints) continue;
+        }
         for (var f = 0; f < kPointShadowFaces; f++) {
           final tile =
               layout.pointTiles[s * kPointShadowTilesPerLight + f ~/ 4];
@@ -540,9 +641,18 @@ class ShadowPass extends RenderGraphPass {
             pointFrame.faceMatrix(s, f),
             _casterCameraPosition,
             pointFrame.casters[s].light.shadowCasterFaces,
+            filter: pointPlan == null
+                ? ShadowCasterFilter.all
+                : ShadowCasterFilter.dynamicOnly,
             casterChannelMask: pointFrame.casterChannelMasks[s],
           );
-          _renderScene.cull(encoder.frustum, encoder.submitCulled);
+          if (pointPlan == null) {
+            _renderScene.cull(encoder.frustum, encoder.submitCulled);
+          } else {
+            for (final item in _renderScene.items) {
+              encoder.submit(item);
+            }
+          }
           encoder.flush();
           _encodeCanvasCasters(
             renderPass,
@@ -718,6 +828,111 @@ class ShadowPass extends RenderGraphPass {
     }
   }
 
+  /// LMP-2: plans the point cache and renders the static faces of the lights
+  /// whose key changed, each tile in its own command buffer submitted before
+  /// the atlas. Returns null without a cache (faces render per frame).
+  List<(PointShadowCacheEntry, bool)>? _planPointTiles(
+    RenderGraphContext context,
+  ) {
+    final cache = _pointCache;
+    final frame = _pointShadows!;
+    if (cache == null || debugDisablePointShadowCache) return null;
+    final tiles = _layout.pointTiles;
+    final keys = [
+      for (var i = 0; i < frame.casters.length; i++)
+        pointShadowKeyOf(
+          frame,
+          i,
+          _staticShadowSignature,
+          tiles[i * kPointShadowTilesPerLight].size,
+        ),
+    ];
+    final planned = cache.plan(frame.casters, keys);
+    for (var s = 0; s < planned.length; s++) {
+      final (entry, refresh) = planned[s];
+      if (!refresh) continue;
+      final res = tiles[s * kPointShadowTilesPerLight].size;
+      final half = res ~/ 2;
+      gpu.Texture tile(int height) => gpu.gpuContext.createTexture(
+        gpu.StorageMode.devicePrivate,
+        res,
+        height,
+        format: gpu.PixelFormat.r32Float,
+      );
+      entry.tileA ??= tile(res);
+      entry.tileB ??= tile(half);
+      final deferred = deferredPipelineBuilds;
+      for (final second in [false, true]) {
+        final commandBuffer = context.beginCommandBuffer();
+        final target = gpu.RenderTarget.singleColor(
+          gpu.ColorAttachment(
+            texture: second ? entry.tileB! : entry.tileA!,
+            clearValue: Vector4(1.0, 1.0, 1.0, 1.0),
+          ),
+          depthStencilAttachment: gpu.DepthStencilAttachment(
+            texture: cache.tileDepth(res, half: second),
+            depthClearValue: 1.0,
+          ),
+        );
+        final renderPass = commandBuffer.createRenderPass(target);
+        for (var f = second ? 4 : 0; f < (second ? 6 : 4); f++) {
+          final q = f % 4;
+          renderPass.setViewport(
+            gpu.Viewport(
+              x: (q & 1) * half,
+              y: (q >> 1) * half,
+              width: half,
+              height: half,
+            ),
+          );
+          final encoder = ShadowEncoder(
+            renderPass,
+            context.transientsBuffer,
+            frame.faceMatrix(s, f),
+            _casterCameraPosition,
+            frame.casters[s].light.shadowCasterFaces,
+            filter: ShadowCasterFilter.staticOnly,
+            casterChannelMask: frame.casterChannelMasks[s],
+          );
+          _renderScene.cull(encoder.frustum, encoder.submitCulled);
+          encoder.flush();
+        }
+        context.finishCommandBuffer(commandBuffer);
+      }
+      // A sliced warm-up skipped casters: render again next frame.
+      if (deferredPipelineBuilds > deferred) entry.hasContent = false;
+    }
+    return planned;
+  }
+
+  /// Whether any item would draw as a dynamic caster into a point face.
+  bool _hasDynamicPointCasters(PointShadowFrame frame) {
+    for (final item in _renderScene.items) {
+      for (final mask in frame.casterChannelMasks) {
+        if (shadowCasterAccepted(item, ShadowCasterFilter.dynamicOnly, mask)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Whether any item would draw as a caster, static or dynamic, into a
+  /// cascade tile (the view-independent test).
+  bool _hasCascadeCasters() {
+    if (_cascades.isEmpty) return false;
+    for (final item in _renderScene.items) {
+      if (shadowCasterAccepted(
+        item,
+        ShadowCasterFilter.all,
+        _casterChannelMask,
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Whether any item would draw as a dynamic caster into a cascade tile
   /// (the view-independent test; culling only removes more).
   bool _hasDynamicCascadeCasters() {
@@ -742,16 +957,26 @@ class ShadowPass extends RenderGraphPass {
   void _encodeTileCopy(
     gpu.RenderPass pass,
     ShadowAtlasTile tile,
-    gpu.Texture source,
-  ) {
-    pass.setViewport(_viewport(tile));
+    gpu.Texture source, {
+    bool writeDepth = true,
+  }) => _encodeCopy(pass, _viewport(tile), source, writeDepth: writeDepth);
+
+  /// Replays [source] (depth in red) into [viewport] of the atlas, color and
+  /// (with [writeDepth]) fragment depth.
+  void _encodeCopy(
+    gpu.RenderPass pass,
+    gpu.Viewport viewport,
+    gpu.Texture source, {
+    bool writeDepth = true,
+  }) {
+    pass.setViewport(viewport);
     pass.clearBindings();
     final pipeline = resolvePipeline(_copyVertexShader, _copyFragmentShader);
     pass.bindPipeline(pipeline);
     pass.setColorBlendEnable(false);
     pass.setCullMode(gpu.CullMode.none);
     pass.setPrimitiveType(gpu.PrimitiveType.triangle);
-    pass.setDepthWriteEnable(true);
+    pass.setDepthWriteEnable(writeDepth);
     pass.setDepthCompareOperation(gpu.CompareFunction.always);
     bindVertexBufferCompat(pass, _quadView, 6);
     pass.bindTexture(
@@ -774,7 +999,8 @@ class ShadowPass extends RenderGraphPass {
     ShadowAtlasLayout layout,
   ) {
     final tileEdge = layout.cascadeResolution;
-    final momentsA = context.texturePool.acquire(
+    final pool = context.texturePool.sizeIndependent;
+    final momentsA = pool.acquire(
       TransientTextureDescriptor.color(
         width: layout.width,
         height: layout.height,
@@ -785,7 +1011,7 @@ class ShadowPass extends RenderGraphPass {
     // Size the horizontal-blur scratch target to a single cascade tile so
     // intermediate VSM memory stays 1/N of the cascade block even when no
     // punctual shadow shelves exist.
-    final momentsB = context.texturePool.acquireScoped(
+    final momentsB = pool.acquireScoped(
       TransientTextureDescriptor.color(
         width: tileEdge,
         height: tileEdge,
@@ -904,7 +1130,7 @@ class ShadowPass extends RenderGraphPass {
       drawCompat(vPass, 6);
     }
     context.finishCommandBuffer(blurCmd);
-    context.texturePool.releaseScoped(momentsB);
+    pool.releaseScoped(momentsB);
     return momentsA;
   }
 }

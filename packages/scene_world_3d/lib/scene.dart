@@ -258,8 +258,13 @@ export 'src/render/custom_render_pass.dart'
         SubSceneDepthMode;
 export 'src/render/render_graph.dart' show RenderTargetFormat;
 export 'src/render/frame_transients.dart' show TransientWriter;
+export 'src/render/point_shadow_cache.dart'
+    show PointShadowCache, debugDisablePointShadowCache;
 export 'src/render/shadow_pass.dart'
-    show SpotShadowInfo, debugDisableSiteShadowTilePublish;
+    show
+        SpotShadowInfo,
+        debugAlwaysAllocateShadowAtlas,
+        debugDisableSiteShadowTilePublish;
 export 'src/render/draw_recorder.dart'
     show BatchBreakReason, DrawPhase, DrawSkipReason;
 export 'src/render/render_graph_capture.dart'

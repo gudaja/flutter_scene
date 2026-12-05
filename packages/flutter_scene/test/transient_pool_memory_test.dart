@@ -9,7 +9,6 @@
 
 // ignore_for_file: invalid_use_of_internal_member, implementation_imports
 
-import 'dart:ui' as ui;
 
 import 'package:flutter_scene/scene.dart';
 import 'package:scene_core/src/gpu/gpu.dart' as gpu;
@@ -31,27 +30,28 @@ TransientTextureDescriptor _color(int w, int h, [String name = 'c']) =>
       debugName: name,
     );
 
-/// Renders [scene] once at [width] x [height] pixels and waits for the GPU
-/// work to report completion, as a paced app frame would.
+/// Renders [scene] once at [width] x [height] pixels into an external texture
+/// and waits for the GPU work to report completion, as a paced app frame would.
 Future<void> _frame(Scene scene, {int width = 64, int height = 32}) async {
-  final recorder = ui.PictureRecorder();
-  try {
-    scene.renderViews(
-      [
-        RenderView(
-          camera: PerspectiveCamera(
-            position: Vector3(0, 4, 8),
-            target: Vector3.zero(),
-          ),
+  final texture = gpu.gpuContext.createTexture(
+    gpu.StorageMode.devicePrivate,
+    width,
+    height,
+    enableRenderTargetUsage: true,
+    enableShaderReadUsage: true,
+  );
+  final frame = scene.renderViewsToTargets([
+    RenderViewGroup([
+      RenderView(
+        camera: PerspectiveCamera(
+          position: Vector3(0, 4, 8),
+          target: Vector3.zero(),
         ),
-      ],
-      ui.Canvas(recorder),
-      region: ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-      pixelRatio: 1.0,
-    );
-  } finally {
-    recorder.endRecording().dispose();
-  }
+        externalTarget: ExternalRenderTarget.texture(texture),
+      ),
+    ]),
+  ]);
+  await frame.whenGpuDone;
   // Every submission, not only the frame's last: uploads trail the frame.
   for (
     var i = 0;
@@ -104,7 +104,10 @@ void main() {
     return;
   }
 
-  setUpAll(Scene.initializeStaticResources);
+  setUpAll(() async {
+    await Scene.initializeStaticResources();
+    await Scene.preload();
+  });
 
   group('ring slots', () {
     test('T-WR88b-1 · a frame whose GPU work completed is reused', () {

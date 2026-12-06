@@ -86,7 +86,7 @@ Node _ground() => Node(
 /// Every descriptor the view's pools hold, with its live ring slots: the
 /// size-independent pool first, then the current size's.
 Map<TransientTextureDescriptor, int> _held(Scene scene) {
-  final pool = scene.surface.transientTexturePool();
+  final pool = scene.externalTargetSurface.transientTexturePool();
   return {...pool.sizeIndependent.debugHeld, ...pool.debugHeld};
 }
 
@@ -178,7 +178,7 @@ void main() {
       await _frame(scene);
       await _frame(scene, width: 32, height: 16);
       await _frame(scene);
-      final pool = scene.surface.transientTexturePool();
+      final pool = scene.externalTargetSurface.transientTexturePool();
       final atlases = pool.sizeIndependent.debugHeld.keys.where(
         (d) => d.debugName == _atlasName,
       );

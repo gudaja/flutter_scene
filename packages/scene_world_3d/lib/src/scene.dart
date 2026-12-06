@@ -3793,6 +3793,11 @@ base class Scene implements SceneGraph {
   // renders both never shares an attachment between them.
   final Surface _externalSurface = Surface();
 
+  /// The surface [renderViewsToTargets] draws through, for tests that read
+  /// the transient pools it holds ([surface] is the canvas path's).
+  @visibleForTesting
+  Surface get externalTargetSurface => _externalSurface;
+
   // What each view of a multi-view group shares this frame, keyed by view.
   // Single-view groups share nothing and are left out.
   Map<RenderView, _GroupShared> _prepareGroupShared(

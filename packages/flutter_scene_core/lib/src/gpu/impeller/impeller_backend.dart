@@ -7,6 +7,7 @@
 /// steady frame allocates nothing here beyond what Flutter GPU itself does.
 library;
 
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -337,8 +338,10 @@ final class ImpellerGpuContext extends GpuContext {
   }
 
   @override
-  CommandBuffer createCommandBuffer() =>
-      ImpellerCommandBuffer(raw.createCommandBuffer());
+  CommandBuffer createCommandBuffer() => ImpellerCommandBuffer(
+    raw.createCommandBuffer(),
+    newRawCommandBuffer: raw.createCommandBuffer,
+  );
 
   @override
   RenderPipeline createRenderPipeline(
@@ -540,19 +543,72 @@ final class ImpellerRenderPipeline extends RenderPipeline {
   final Shader fragmentShader;
 }
 
-/// A Flutter GPU command buffer.
-final class ImpellerCommandBuffer extends CommandBuffer {
-  ImpellerCommandBuffer(this.raw);
+/// Whether a command buffer must hold at most one render pass.
+///
+/// `flutter_tester` (the engine behind `flutter test --enable-impeller
+/// --enable-flutter-gpu`, which draws on its built-in software Vulkan) crashes
+/// with a null dereference on its GPU worker thread as soon as a submitted
+/// command buffer holds a second render pass: two passes that only clear
+/// separate targets are enough. Windowed Flutter GPU builds do not. The engine
+/// batches passes into one command buffer (the render graph's shared frame
+/// buffer, the sky bake's equirect mip chain), so under the test runner each
+/// extra pass moves into its own command buffer, as every pass did before
+/// batching existed.
+///
+/// `FLUTTER_TEST` is set by `flutter test` and by nothing that runs an app.
+/// `FLUTTER_SCENE_SPLIT_RENDER_PASSES=1` or `=0` forces the choice.
+final bool splitRenderPasses = _splitRenderPassesFromEnvironment();
 
-  final fg.CommandBuffer raw;
+bool _splitRenderPassesFromEnvironment() {
+  final env = Platform.environment;
+  switch (env['FLUTTER_SCENE_SPLIT_RENDER_PASSES']) {
+    case '1':
+      return true;
+    case '0':
+      return false;
+  }
+  return env.containsKey('FLUTTER_TEST');
+}
+
+/// A Flutter GPU command buffer.
+///
+/// With [splitRenderPasses] on, the second and later render passes recorded
+/// on it live in further Flutter GPU command buffers that [submit] sends in
+/// recording order, the last carrying the completion callback.
+final class ImpellerCommandBuffer extends CommandBuffer {
+  ImpellerCommandBuffer(
+    fg.CommandBuffer first, {
+    fg.CommandBuffer Function()? newRawCommandBuffer,
+    bool? split,
+  }) : _current = first,
+       _newRawCommandBuffer = newRawCommandBuffer,
+       _split = split ?? splitRenderPasses;
+
+  final fg.CommandBuffer Function()? _newRawCommandBuffer;
+  final bool _split;
+  final List<fg.CommandBuffer> _earlier = [];
+  fg.CommandBuffer _current;
+  bool _currentHasRenderPass = false;
+
+  /// The Flutter GPU command buffer new work is recorded on.
+  fg.CommandBuffer get raw => _current;
 
   @override
-  RenderPass createRenderPass(RenderTarget renderTarget) =>
-      ImpellerRenderPass(raw.createRenderPass(_renderTarget(renderTarget)));
+  RenderPass createRenderPass(RenderTarget renderTarget) {
+    final fresh = _newRawCommandBuffer;
+    if (_split && _currentHasRenderPass && fresh != null) {
+      _earlier.add(_current);
+      _current = fresh();
+    }
+    _currentHasRenderPass = true;
+    return ImpellerRenderPass(
+      _current.createRenderPass(_renderTarget(renderTarget)),
+    );
+  }
 
   @override
   void copyBufferToTexture(BufferView source, TextureRegion destination) =>
-      raw.copyBufferToTexture(
+      _current.copyBufferToTexture(
         _view(source),
         fg.TextureRegion(
           destination.texture.raw,
@@ -567,11 +623,15 @@ final class ImpellerCommandBuffer extends CommandBuffer {
 
   @override
   void submit({CompletionCallback? completionCallback}) {
+    for (final earlier in _earlier) {
+      earlier.submit();
+    }
+    _earlier.clear();
     if (completionCallback == null) {
-      raw.submit();
+      _current.submit();
       return;
     }
-    raw.submit(
+    _current.submit(
       completionCallback: (bool success) => completionCallback(
         success ? CompletionStatus.successful : CompletionStatus.error,
       ),

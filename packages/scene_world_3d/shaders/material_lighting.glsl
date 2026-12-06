@@ -1591,9 +1591,11 @@ highp vec4 EvaluateLighting(MaterialInputs material) {
   // When shadow_ambient_strength (radiance_blend.y) is non-zero, cast shadow
   // occlusion also darkens the IBL ambient so surfaces inside a cast shadow do
   // not read as fully lit by an environment that carries the sun's energy.
-  // Uses cast `shadow` rather than `facing * shadow` so unoccluded back faces
-  // keep their open-hemisphere ambient light.
-  float ambient_shadow = mix(1.0, shadow, frag_info.radiance_blend.y);
+  // home3d: like 0.24 (owner decision SF-4d-2) - uses `sun_visibility`
+  // (facing * shadow), so faces turned away from the sun are dimmed too,
+  // which the host's roof/ceiling look relies on. Upstream (0.25) uses the
+  // cast `shadow` alone and keeps the open-hemisphere ambient on back faces.
+  float ambient_shadow = mix(1.0, sun_visibility, frag_info.radiance_blend.y);
 
   highp vec3 ambient =
       (indirect_diffuse * diffuse_occlusion +

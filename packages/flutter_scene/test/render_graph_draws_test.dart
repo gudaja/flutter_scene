@@ -176,9 +176,13 @@ void main() {
     );
   });
 
-  testWidgets('captures a rendered scene\'s draws', (tester) async {
+  setUpAll(() async {
     if (!gpuAvailable()) return;
     await Scene.initializeStaticResources();
+  });
+
+  testWidgets('captures a rendered scene\'s draws', (tester) async {
+    if (!gpuAvailable()) return;
     Scene.debugAllowRenderGraphCapture = true;
     final scene = Scene();
     scene.add(
@@ -187,18 +191,21 @@ void main() {
         mesh: Mesh(CuboidGeometry(Vector3.all(1)), UnlitMaterial()),
       ),
     );
-    final future = scene.captureRenderGraph(
-      request: const RenderGraphCaptureRequest(thumbnailMaxDim: 16),
-    );
-    final recorder = ui.PictureRecorder();
-    scene.render(
-      PerspectiveCamera(position: Vector3(0, 0, 5)),
-      ui.Canvas(recorder),
-      viewport: const ui.Rect.fromLTWH(0, 0, 64, 64),
-      pixelRatio: 1.0,
-    );
-    recorder.endRecording();
-    final result = await future;
+    // The capture's timeout timer and its GPU readbacks run in real time.
+    final result = (await tester.runAsync(() async {
+      final future = scene.captureRenderGraph(
+        request: const RenderGraphCaptureRequest(thumbnailMaxDim: 16),
+      );
+      final recorder = ui.PictureRecorder();
+      scene.render(
+        PerspectiveCamera(position: Vector3(0, 0, 5)),
+        ui.Canvas(recorder),
+        viewport: const ui.Rect.fromLTWH(0, 0, 64, 64),
+        pixelRatio: 1.0,
+      );
+      await recorder.endRecording().toImage(64, 64);
+      return future;
+    }))!;
 
     final scenePass = result.passes.singleWhere((p) => p.name == 'ScenePass');
     final draws = scenePass.draws
@@ -226,7 +233,7 @@ void main() {
     final decoded = draw.uniformBlocks
         .firstWhere((b) => b.nameFor(draw) == 'FrameInfo')
         .decode(draw)!;
-    expect(decoded.map((v) => v.name), contains('mvp'));
+    expect(decoded.map((v) => v.name), contains('camera_transform'));
     expect(jsonEncode(draw.toJson()), contains('UnlitFragment'));
 
     // The frame's stats saw the same draws.
@@ -236,7 +243,7 @@ void main() {
 
     // Serializing with images reads thumbnails back as PNG, and the loaded
     // capture keeps the resolved names.
-    final json = await result.toJson();
+    final json = (await tester.runAsync(() => result.toJson()))!;
     final loaded = RenderGraphCaptureResult.fromJson(json);
     expect(loaded.resources.any((r) => r.thumbnailPng != null), isTrue);
     final loadedDraw = loaded.passes
@@ -249,6 +256,6 @@ void main() {
       (b) => b.resolvedName == 'FrameInfo',
     );
     expect(loadedBlock.nameFor(loadedDraw), 'FrameInfo');
-    expect(loadedBlock.resolvedValues!.map((v) => v.name), contains('mvp'));
+    expect(loadedBlock.resolvedValues!.map((v) => v.name), contains('camera_transform'));
   });
 }

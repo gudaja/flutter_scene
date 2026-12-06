@@ -436,17 +436,19 @@ class DirectionalLight {
   /// load of acne removal on grazing surfaces.
   double shadowNormalBias;
 
-  /// How much the cast shadow also darkens the image-based-lighting ambient,
-  /// from `0.0` to `1.0`.
+  /// How much the sun's visibility also darkens the image-based-lighting
+  /// ambient, from `0.0` to `1.0`.
   ///
   /// Physically the analytic light is additive over the IBL ambient, so a
   /// shadow only removes the direct sun and leaves the ambient (sky) fully
   /// lighting the shadowed area. That is correct when the IBL excludes the
   /// sun, but a sky-baked environment already contains the sun's energy, so
   /// the ambient alone reads as fully lit. This control multiplies the ambient
-  /// by `mix(1.0, shadow, shadowAmbientStrength)`, so `0.0` leaves the ambient
-  /// untouched (the physical default) and `1.0` lets the shadow darken the
-  /// ambient as much as the direct light. A non-physical artistic control for
+  /// by `mix(1.0, sunVisibility, shadowAmbientStrength)`, where `sunVisibility`
+  /// is the sun-facing term times the cast shadow, the same visibility the
+  /// direct light uses. So `0.0` leaves the ambient untouched (the physical
+  /// default) and `1.0` darkens it as much as the direct light, including on
+  /// faces turned away from the sun. A non-physical artistic control for
   /// sky-lit scenes that want shadows to read as shadows.
   double shadowAmbientStrength;
 

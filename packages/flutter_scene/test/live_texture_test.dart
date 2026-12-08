@@ -713,7 +713,10 @@ void main() {
         final pool = TransientTexturePool(framesInFlight: 2);
         addTearDown(pool.clear);
 
-        // Steady size across frames: allocates once per ring slot and releases nothing.
+        // Steady size across frames: allocates once and releases nothing.
+        // (home3d WR-88b: the ring reuses the lowest slot whose GPU work has
+        // completed, and nothing is in flight here, so a steady size keeps
+        // one texture instead of one per ring slot; upstream expected 2.)
         final steadyAllocated = <_FakeTexture>[];
         for (var frame = 0; frame < 4; frame++) {
           pool.beginFrame();
@@ -731,7 +734,7 @@ void main() {
           pool.pruneUnusedScoped();
           if (!steadyAllocated.contains(tex)) steadyAllocated.add(tex);
         }
-        expect(steadyAllocated.length, 2);
+        expect(steadyAllocated.length, 1);
         expect(steadyAllocated.every((t) => !t.released), isTrue);
 
         // Continuously resizing across frames: stale sizes age out after
@@ -754,7 +757,7 @@ void main() {
           pool.pruneUnusedScoped();
           resized.add(tex);
         }
-        // The steady 16x16 pair plus the first four resized sizes (indices 0..3)
+        // The steady 16x16 texture plus the first four resized sizes (indices 0..3)
         // have aged >= 2 frames and must be released; only the last two sizes
         // (indices 4..5, 36x36 and 40x40) remain resident.
         expect(steadyAllocated.every((t) => t.released), isTrue);

@@ -165,6 +165,7 @@
 * BREAKING: `HighlightStyle.thickness` is in logical pixels, so a highlight outline is the same width at any device pixel ratio, and it draws up to 64 device pixels wide where it stopped at 4.
 * The material build warns when a shader takes a screen-space derivative (`dFdx`, `dFdy`, `fwidth`) in a function that returns or discards early, where Windows reads it as zero.
 * Froxel light textures keep their peak height as a view's lights thin out, so camera motion no longer reallocates them.
+* `lighting_features` also compiles out `spot_shadows`, `pcss_shadows`, `variance_shadows`, and `shadow_transmission`. Even unused, their paths stay in every lit shader that samples the sun's shadow, so a project that draws the sun with `rotatedPoisson`, `fixedPcf`, or `bilinearPcf` and has no colored translucent casters can drop them. A light asking for a compiled-out PCSS or VSM filter draws with the default filter, and colored casters cast no tint.
 
 ## 0.24.6
 

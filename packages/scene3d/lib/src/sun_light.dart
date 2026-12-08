@@ -112,10 +112,10 @@ class SunLight {
   /// Cascade split blend; see [DirectionalLight.shadowCascadeSplitLambda].
   double shadowCascadeSplitLambda;
 
-  /// How much the shadow also darkens the IBL ambient; see
-  /// [DirectionalLight.shadowAmbientStrength]. Useful here because a
-  /// [SkyEnvironment] bakes the sun into the ambient, so a plain shadow leaves
-  /// shadowed areas reading as fully lit.
+  /// How much the sun's visibility (facing times shadow) also darkens the IBL
+  /// ambient; see [DirectionalLight.shadowAmbientStrength]. Useful here because
+  /// a [SkyEnvironment] bakes the sun into the ambient, so a plain shadow
+  /// leaves shadowed areas reading as fully lit.
   double shadowAmbientStrength;
 
   /// Shadow sampling pattern; see [DirectionalLight.shadowFilter].

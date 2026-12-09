@@ -1536,17 +1536,8 @@ base class Scene implements SceneGraph {
   @visibleForTesting
   void Function(ShadowAtlasLayout? layout)? debugOnShadowAtlasPlanned;
 
-  bool _sceneHasColoredShadowCasters() {
-    for (final item in renderScene.items) {
-      if (item.visible &&
-          item.castsShadows &&
-          !item.material.isOpaque() &&
-          item.material.shadowTransmissionColor != null) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool _sceneHasColoredShadowCasters() =>
+      hasColoredShadowCasters(renderScene.items, compiledOutLightingFeatures);
 
   ShadowAtlasLayout? _planShadowAtlas(
     DirectionalLightComponent? lightComponent,
@@ -4901,20 +4892,10 @@ base class Scene implements SceneGraph {
         : null;
     final onDemandShadows =
         light != null && light.shadowRefreshMode == ShadowRefreshMode.onDemand;
-    var hasColoredShadowCasters = false;
-    for (final item in renderScene.items) {
-      if (item.visible &&
-          item.castsShadows &&
-          !item.material.isOpaque() &&
-          item.material.shadowTransmissionColor != null) {
-        hasColoredShadowCasters = true;
-        break;
-      }
-    }
     final useColoredShadowTransmission =
         light != null &&
         usesColoredShadowTransmission(
-          hasColoredCasters: hasColoredShadowCasters,
+          hasColoredCasters: _sceneHasColoredShadowCasters(),
           filter: light.shadowFilter,
           compiledOut: compiledOutLightingFeatures,
         );

@@ -8,9 +8,13 @@ import 'package:scene_world_3d/src/light.dart'
         DirectionalShadowFilter,
         effectiveDirectionalShadowFilter,
         usesColoredShadowTransmission;
+import 'package:scene_world_3d/src/render/render_scene.dart'
+    show RenderItem, hasColoredShadowCasters;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  coloredCasterScanTests();
+
   test('every filter draws as itself when nothing is compiled out', () {
     for (final filter in DirectionalShadowFilter.values) {
       expect(effectiveDirectionalShadowFilter(filter, const {}), filter);
@@ -69,5 +73,30 @@ void main() {
       ),
       isTrue,
     );
+  });
+}
+
+// sf7r (home3d-25e): the per-frame scan for colored shadow casters walks every
+// render item; with shadow transmission compiled out its answer is unused, so
+// it must not walk the items at all.
+class _ThrowingItems extends Iterable<RenderItem> {
+  @override
+  Iterator<RenderItem> get iterator =>
+      throw StateError('the items must not be walked');
+}
+
+void coloredCasterScanTests() {
+  test('the colored caster scan skips the items when transmission is '
+      'compiled out', () {
+    expect(
+      hasColoredShadowCasters(_ThrowingItems(), {
+        LightingFeature.shadowTransmission,
+      }),
+      isFalse,
+    );
+  });
+
+  test('the colored caster scan finds none in an empty scene', () {
+    expect(hasColoredShadowCasters(const <RenderItem>[], const {}), isFalse);
   });
 }

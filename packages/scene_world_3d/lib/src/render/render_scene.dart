@@ -23,6 +23,8 @@ import 'package:scene_world_3d/src/components/spot_light_component.dart';
 import 'package:scene_world_3d/src/geometry/geometry.dart';
 import 'package:scene_world_3d/src/geometry/joint_palette.dart';
 import 'package:scene_core/src/gpu/gpu.dart' as gpu;
+import 'package:scene_world_3d/src/generated_assets/lighting_features.dart'
+    show LightingFeature;
 import 'package:scene_world_3d/src/light.dart' show ShadowCastingMode;
 import 'package:scene_world_3d/src/material/material.dart';
 import 'package:scene_world_3d/src/render/bvh.dart';
@@ -35,6 +37,29 @@ import 'package:scene_world_3d/src/render/render_layers.dart';
 import 'package:scene_world_3d/src/render_view.dart';
 import 'package:scene_world_3d/src/canvas/canvas_order.dart'
     show CanvasRegistry;
+
+/// Whether [items] hold a visible translucent shadow caster whose material
+/// tints the sun's shadow ([Material.shadowTransmissionColor]).
+///
+/// Only colored shadow transmission reads the answer, so with
+/// [LightingFeature.shadowTransmission] in [compiledOut] this is false without
+/// walking [items]: the scan runs once or more per frame over every item.
+@internal
+bool hasColoredShadowCasters(
+  Iterable<RenderItem> items,
+  Set<LightingFeature> compiledOut,
+) {
+  if (compiledOut.contains(LightingFeature.shadowTransmission)) return false;
+  for (final item in items) {
+    if (item.visible &&
+        item.castsShadows &&
+        !item.material.isOpaque() &&
+        item.material.shadowTransmissionColor != null) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// One drawable primitive in the flat render layer.
 ///

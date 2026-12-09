@@ -321,9 +321,11 @@ class Texture2D implements TextureSource {
   /// caps the longest side, scaling a larger image down as it decodes, so an
   /// app can bound texture memory without holding the full-size pixels.
   ///
-  /// A KTX2 file (Basis Universal UASTC or ETC1S, plain RGBA8, or the engine's
-  /// own cooked format) transcodes on a background isolate to a block format
-  /// the device samples, or decodes to rgba8 where there is none. It uploads
+  /// A KTX2 file (Basis Universal UASTC or ETC1S, plain RGBA8, ASTC 4x4
+  /// blocks, or the engine's own cooked format) transcodes on a background
+  /// isolate to a block format the device samples, or decodes to rgba8 where
+  /// there is none. ASTC 4x4 blocks upload as stored, so they fail to load
+  /// where the device does not sample ASTC. It uploads
   /// its own mip chain, and [maxSize] starts it at the first stored level that
   /// fits. A file without a chain is downsampled when it decodes to rgba8, and
   /// keeps its size when it uploads compressed with mipmaps off. Throws

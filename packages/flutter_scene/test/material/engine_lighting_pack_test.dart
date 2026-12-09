@@ -16,7 +16,11 @@ import 'package:vector_math/vector_math.dart';
 import '../support/gpu_available.dart';
 
 void main() {
-  final gpuSkip = (kIsWeb || gpuAvailable()) ? false : 'Requires a GPU device.';
+  // Packing needs the environment's placeholder textures, so a GPU context,
+  // but not the static resources a Scene loads.
+  final gpuSkip = (kIsWeb || gpuContextAvailable())
+      ? false
+      : 'Requires a GPU device.';
 
   setUpAll(() async {
     if (kIsWeb) {

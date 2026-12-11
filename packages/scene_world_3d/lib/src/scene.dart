@@ -2500,6 +2500,10 @@ base class Scene implements SceneGraph {
   /// a light's faces as soon as it stops casting.
   int pointShadowCacheCapacity = 0;
 
+  /// The point shadow cache, for tests (null until a point light caches).
+  @visibleForTesting
+  PointShadowCache? get debugPointShadowCache => _pointShadowCache;
+
   @override
   void add(Node child) {
     root.add(child);

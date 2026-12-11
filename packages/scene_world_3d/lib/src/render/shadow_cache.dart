@@ -1143,6 +1143,10 @@ class PointShadowCache {
 
   int _pruneCount = 0;
 
+  /// Face refreshes all plans so far scheduled ([PointShadowCachePlan.refreshCount]
+  /// summed), for tests and diagnostics.
+  int refreshCount = 0;
+
   Int32List _slotStaticSigs = Int32List(kMaxPointShadows);
   Uint8List _slotHasStatic = Uint8List(kMaxPointShadows);
   Uint8List _slotNeedsStaticEval = Uint8List(kMaxPointShadows);
@@ -1494,6 +1498,8 @@ class PointShadowCache {
 
     _pruneUnusedTileDepths();
 
-    return PointShadowCachePlan(tiles: tilePlans, cache: this);
+    final planned = PointShadowCachePlan(tiles: tilePlans, cache: this);
+    refreshCount += planned.refreshCount;
+    return planned;
   }
 }

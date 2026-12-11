@@ -232,6 +232,23 @@ void main() {
     expect(cache.entryFor(a), isNull);
   });
 
+  test('refreshCount adds up the face refreshes the plans scheduled', () {
+    final a = _point(Vector3(0, 3, 0));
+    final items = [_staticCaster(Vector3(0, 1, 0))];
+    final cache = PointShadowCache();
+    expect(cache.refreshCount, 0);
+    var scheduled = 0;
+    for (var i = 0; i < 5; i++) {
+      scheduled += _plan(cache, [a], items).refreshCount;
+    }
+    expect(scheduled, 1);
+    expect(cache.refreshCount, scheduled);
+  });
+
+  test('Scene.debugPointShadowCache is null before any point light caches', () {
+    expect(Scene().debugPointShadowCache, isNull);
+  });
+
   test('Scene.pointShadowCacheCapacity: a lamp shadow switched off and on '
       'replays its faces on the first frame back', () async {
     await Scene.initializeStaticResources();
@@ -243,7 +260,7 @@ void main() {
       }
       light.castsShadow = false;
       _shadowDraws(scene, frame++);
-      final held = scene.debugHeldHistoryTargets.contains('pointShadowCache');
+      final held = scene.debugPointShadowCache?.entryCount == 1;
       light.castsShadow = true;
       final back = _shadowDraws(scene, frame++);
       scene.dispose();

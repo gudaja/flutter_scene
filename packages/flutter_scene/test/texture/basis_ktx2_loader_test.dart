@@ -418,6 +418,25 @@ void main() {
       );
       expect([for (final l in generated.levels) l.width], [32, 16, 8]);
     });
+
+    test('stored ASTC 4x4 honors maxMipLevels and mipmaps off', () {
+      final limited = capped(
+        'astc_srgb_mips_zstd_64',
+        null,
+        support: _mobile,
+        maxMipLevels: 2,
+      );
+      expect(limited.upload, StandardKtx2Upload.astc4x4);
+      expect([for (final l in limited.levels) l.width], [64, 32]);
+      final single = capped(
+        'astc_srgb_mips_zstd_64',
+        16,
+        support: _mobile,
+        mips: false,
+      );
+      expect(single.upload, StandardKtx2Upload.astc4x4);
+      expect([for (final l in single.levels) l.width], [16]);
+    });
   });
 
   group('Texture2D.fromEncodedBytes with KTX2', () {

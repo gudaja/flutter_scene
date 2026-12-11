@@ -325,11 +325,11 @@ class Texture2D implements TextureSource {
   /// blocks, or the engine's own cooked format) transcodes on a background
   /// isolate to a block format the device samples, or decodes to rgba8 where
   /// there is none. ASTC 4x4 blocks upload as stored, so they fail to load
-  /// where the device does not sample ASTC. It uploads
-  /// its own mip chain, and [maxSize] starts it at the first stored level that
-  /// fits. A file without a chain is downsampled when it decodes to rgba8, and
-  /// keeps its size when it uploads compressed with mipmaps off. Throws
-  /// [Ktx2FormatException] when a KTX2 file cannot be decoded.
+  /// where the device does not sample ASTC. It uploads its own mip chain, and
+  /// [maxSize] starts it at the first stored level that fits. A file without a
+  /// chain is downsampled when it decodes to rgba8, and keeps its size when it
+  /// uploads compressed with mipmaps off. Throws [Ktx2FormatException] when a
+  /// KTX2 file cannot be decoded.
   static Future<Texture2D> fromEncodedBytes(
     Uint8List bytes, {
     TextureContent content = TextureContent.color,

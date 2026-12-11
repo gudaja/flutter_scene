@@ -9,7 +9,6 @@
 
 // ignore_for_file: invalid_use_of_internal_member, implementation_imports
 
-
 import 'package:flutter_scene/scene.dart';
 import 'package:scene_core/src/gpu/gpu.dart' as gpu;
 import 'package:scene_world_3d/src/render/frame_transients.dart';

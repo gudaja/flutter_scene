@@ -544,9 +544,12 @@ enum _OpenPass { none, render, blit }
 /// A Flutter GPU command buffer.
 ///
 /// Engines before Flutter 3.53 keep every pass open until submit, and Metal
-/// and Vulkan reject a second open pass. There this submits the open pass and
-/// records the next one into a fresh buffer, matching newer engines, which end
-/// the open pass themselves.
+/// and Vulkan reject a second open pass. There this records the next pass into
+/// a fresh buffer, matching newer engines, which end the open pass themselves.
+/// The split buffers submit together, in recording order, when this buffer
+/// submits: submitting one as the next pass opened let the GPU run it while
+/// the frame was still being recorded, and a site shadow tile published
+/// straight from its cache lost its shadow after a few steady frames.
 final class ImpellerCommandBuffer extends CommandBuffer {
   ImpellerCommandBuffer(this._context) : _raw = _context.createCommandBuffer();
 
@@ -564,8 +567,11 @@ final class ImpellerCommandBuffer extends CommandBuffer {
   /// most one extra submit.
   static bool? _endsPasses;
 
+  /// Split buffers waiting for [submit], in recording order.
+  final List<fg.CommandBuffer> _splitBuffers = [];
+
   void _split() {
-    _raw.submit();
+    _splitBuffers.add(_raw);
     _raw = _context.createCommandBuffer();
     _open = _OpenPass.none;
   }
@@ -611,6 +617,10 @@ final class ImpellerCommandBuffer extends CommandBuffer {
   @override
   void submit({CompletionCallback? completionCallback}) {
     _open = _OpenPass.none;
+    for (final buffer in _splitBuffers) {
+      buffer.submit();
+    }
+    _splitBuffers.clear();
     if (completionCallback == null) {
       _raw.submit();
       return;

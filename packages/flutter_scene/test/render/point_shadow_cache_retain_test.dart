@@ -245,10 +245,6 @@ void main() {
     expect(cache.refreshCount, scheduled);
   });
 
-  test('Scene.debugPointShadowCache is null before any point light caches', () {
-    expect(Scene().debugPointShadowCache, isNull);
-  });
-
   test('Scene.pointShadowCacheCapacity: a lamp shadow switched off and on '
       'replays its faces on the first frame back', () async {
     await Scene.initializeStaticResources();
@@ -267,7 +263,10 @@ void main() {
       return [if (held) 1 else 0, back];
     }
 
-    expect(Scene().pointShadowCacheCapacity, 0);
+    final fresh = Scene();
+    expect(fresh.pointShadowCacheCapacity, 0);
+    expect(fresh.debugPointShadowCache, isNull);
+    fresh.dispose();
     expect(run(kMaxPointShadows), [1, kPointShadowTilesPerLight]);
     final evicted = run(0);
     expect(evicted[0], 0);

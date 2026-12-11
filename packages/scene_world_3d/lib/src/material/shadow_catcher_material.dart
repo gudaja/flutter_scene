@@ -12,6 +12,7 @@ import 'package:scene_world_3d/src/material/physical_material_variant.dart';
 import 'package:scene_world_3d/src/material/preprocessed_material.dart';
 import 'package:scene_world_3d/src/material/vertex_attributes.dart';
 import 'package:scene_world_3d/src/render/frame_transients.dart';
+import 'package:scene_world_3d/src/pre_pass_epoch.dart';
 
 /// How a [ShadowCatcherMaterial] evaluates its shadow term each frame.
 /// {@category Materials}
@@ -78,7 +79,7 @@ enum ShadowCatcherMode {
 /// (the `Scene` constructor starts it); the material draws with the engine's
 /// bundled catcher shader, which loads there.
 /// {@category Materials}
-class ShadowCatcherMaterial extends Material {
+class ShadowCatcherMaterial extends Material implements VaryingDrawsNothing {
   @override
   bool get participatesInDebugViews => true;
 

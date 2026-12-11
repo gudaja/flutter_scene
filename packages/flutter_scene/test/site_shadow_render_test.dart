@@ -153,9 +153,15 @@ double _diffFraction(Uint8List a, Uint8List b, {int threshold = 8}) {
 }
 
 Future<Uint8List> _settled(Scene scene, PerspectiveCamera camera) async {
-  // The shadow caches fill on the first frames (pipelines may build lazily).
-  await _pixels(scene, camera);
-  await _pixels(scene, camera);
+  // The shadow caches fill on the first frames (pipelines may build lazily),
+  // and a published site tile reads differently for its first few frames, so
+  // the image is taken in the steady state. There, publishing equals
+  // compositing only while the Impeller backend submits the command buffers
+  // it splits per pass together at submit: submitting each as the next pass
+  // opened lost the published tile's shadow after a few frames.
+  for (var i = 0; i < 8; i++) {
+    await _pixels(scene, camera);
+  }
   return _pixels(scene, camera);
 }
 

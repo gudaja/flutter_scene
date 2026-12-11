@@ -2489,8 +2489,16 @@ base class Scene implements SceneGraph {
   SpotShadowCache? _spotShadowCache;
 
   // Cross-frame cache for shadow-casting point lights' static faces. Created
-  // lazily and dropped when no point light caches its faces.
+  // lazily and dropped when no point light caches its faces (unless
+  // [pointShadowCacheCapacity] keeps them).
   PointShadowCache? _pointShadowCache;
+
+  /// Most point lights whose cached static faces are kept while their shadow
+  /// is off ([PointShadowCache.retainCapacity]): a light that stops casting,
+  /// for example while the camera moves, returns without re-rendering its
+  /// faces. Each kept light holds its two atlas tiles. 0 (the default) drops
+  /// a light's faces as soon as it stops casting.
+  int pointShadowCacheCapacity = 0;
 
   @override
   void add(Node child) {
@@ -5055,26 +5063,34 @@ base class Scene implements SceneGraph {
           }
         }
         if (anyPointCanCache) {
-          final plan = (_pointShadowCache ??= PointShadowCache()).plan(
-            pointShadows: pointShadowFrame!,
-            items: renderScene.items,
-            hasStaticShadowCasters: hasStaticShadowCasters,
-            staticSignature: staticShadowSignature,
-            tileResolutions: [
-              for (
-                var s = 0;
-                s < shadowAtlas!.pointTiles.length;
-                s += kPointShadowTilesPerLight
-              )
-                shadowAtlas.pointTiles[s].size,
-            ],
-          );
+          final plan =
+              ((_pointShadowCache ??= PointShadowCache())
+                    ..retainCapacity = pointShadowCacheCapacity)
+                  .plan(
+                    pointShadows: pointShadowFrame!,
+                    items: renderScene.items,
+                    hasStaticShadowCasters: hasStaticShadowCasters,
+                    staticSignature: staticShadowSignature,
+                    tileResolutions: [
+                      for (
+                        var s = 0;
+                        s < shadowAtlas!.pointTiles.length;
+                        s += kPointShadowTilesPerLight
+                      )
+                        shadowAtlas.pointTiles[s].size,
+                    ],
+                  );
           if (plan.hasCachedTiles) {
             pointShadowCachePlan = plan;
           }
-        } else if (_pointShadowCache != null) {
-          _pointShadowCache!.dispose();
-          _pointShadowCache = null;
+        } else if (_pointShadowCache case final cache?) {
+          cache
+            ..retainCapacity = pointShadowCacheCapacity
+            ..pruneToActive(const []);
+          if (cache.entryCount == 0) {
+            cache.dispose();
+            _pointShadowCache = null;
+          }
         }
       }
       groupShadows

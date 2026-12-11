@@ -1014,6 +1014,10 @@ class PointShadowCacheEntry {
   /// at [PointShadowCache.stillFramesBeforeCaching].
   int stillFrames = 0;
 
+  /// The [PointShadowCache.pruneToActive] call that last saw this light cast,
+  /// ranking the entries [PointShadowCache.retainCapacity] keeps.
+  int lastCast = 0;
+
   /// Releases [tiles] and marks cached content invalid.
   void releaseTiles() {
     for (var i = 0; i < tiles.length; i++) {
@@ -1129,6 +1133,16 @@ class PointShadowCache {
       Map.identity();
   final Aabb3 _cullScratchAabb = Aabb3();
 
+  /// Most entries kept, casting or not. A light whose shadow turns off, or
+  /// that leaves the frame's casters, keeps its cached faces while the lights
+  /// casting this frame and the more recently cast ones leave room, so it
+  /// returns without re-rendering them (an app that hides lamp shadows while
+  /// the camera moves). Each kept light holds its two tiles. 0 keeps only
+  /// this frame's casters.
+  int retainCapacity = 0;
+
+  int _pruneCount = 0;
+
   Int32List _slotStaticSigs = Int32List(kMaxPointShadows);
   Uint8List _slotHasStatic = Uint8List(kMaxPointShadows);
   Uint8List _slotNeedsStaticEval = Uint8List(kMaxPointShadows);
@@ -1226,19 +1240,39 @@ class PointShadowCache {
     tileDepths.clear();
   }
 
-  /// Evicts and releases cached entries for any light not in [activeCasters]
-  /// (or no longer caching).
+  /// Evicts and releases cached entries for any light no longer caching, and
+  /// for lights not in [activeCasters] beyond [retainCapacity] (least
+  /// recently cast first).
   void pruneToActive(List<PointLightComponent> activeCasters) {
+    final count = ++_pruneCount;
     List<PointLightComponent>? staleKeys;
-    for (final key in _entries.keys) {
-      var keep = false;
+    List<MapEntry<PointLightComponent, PointShadowCacheEntry>>? hidden;
+    for (final MapEntry(:key, :value) in _entries.entries) {
+      if (!key.light.cacheStaticShadows) {
+        (staleKeys ??= []).add(key);
+        continue;
+      }
+      var active = false;
       for (var i = 0; i < activeCasters.length; i++) {
-        if (identical(activeCasters[i], key) && key.light.cacheStaticShadows) {
-          keep = true;
+        if (identical(activeCasters[i], key)) {
+          active = true;
           break;
         }
       }
-      if (!keep) (staleKeys ??= []).add(key);
+      if (active) {
+        value.lastCast = count;
+      } else {
+        (hidden ??= []).add(MapEntry(key, value));
+      }
+    }
+    if (hidden != null) {
+      final room = math.max(0, retainCapacity - activeCasters.length);
+      if (hidden.length > room) {
+        hidden.sort((a, b) => b.value.lastCast.compareTo(a.value.lastCast));
+        for (var i = room; i < hidden.length; i++) {
+          (staleKeys ??= []).add(hidden[i].key);
+        }
+      }
     }
     if (staleKeys != null) {
       for (final key in staleKeys) {

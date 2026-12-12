@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scene_core/src/base/host.dart';
 import 'package:scene_core/src/gpu/api/_gpu.dart' as gpu;
 import 'package:scene_core/src/gpu/shared/encoded_image_types.dart';
 import 'package:scene_core/src/gpu/shared/external_target.dart';
@@ -194,6 +195,7 @@ final class _FakeGpuContext extends gpu.GpuContext {
 
 final class _FakeGpuHost extends gpu.GpuHost {
   bool canWrapImage = true;
+  int wrapMipLevelCount = 1;
   int imageToTextureCalls = 0;
   int readImageCalls = 0;
   final List<gpu.HostImageFormat> readFormats = [];
@@ -224,7 +226,7 @@ final class _FakeGpuHost extends gpu.GpuHost {
       width: fake.width,
       height: fake.height,
       format: gpu.PixelFormat.r8g8b8a8UNormInt,
-      mipLevelCount: 1,
+      mipLevelCount: wrapMipLevelCount,
       enableRenderTargetUsage: false,
       fromZeroCopyWrap: true,
     );
@@ -435,6 +437,24 @@ final class _RecordingMutationListener implements MaterialMutationListener {
 
   @override
   void onMaterialMutated() => count++;
+}
+
+/// Decodes every image to [image], the way a platform codec hands back an
+/// image the GPU backend can wrap or read back.
+final class _DecodingHost extends SceneHost {
+  _DecodingHost(this.image);
+
+  final _FakeImage image;
+
+  @override
+  AssetSource get assets => throw UnimplementedError();
+
+  @override
+  Future<Object> decodeImage(
+    Uint8List encoded, {
+    int? maxWidth,
+    int? maxSize,
+  }) async => image;
 }
 
 void main() {
@@ -999,4 +1019,59 @@ void main() {
       );
     },
   );
+
+  group('Texture2D.fromEncodedBytes wraps a decoded JPEG only where the '
+      'host allows', () {
+    // A JPEG's start-of-image marker; the rest is never decoded here.
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0]);
+
+    void decodeTo(_FakeImage image) {
+      final previous = isSceneHostInstalled ? sceneHost : null;
+      installSceneHost(_DecodingHost(image));
+      addTearDown(() {
+        if (previous != null) installSceneHost(previous);
+      });
+      final previousProbe = platformMipSamplingWorks;
+      platformMipSamplingWorks = true;
+      addTearDown(() => platformMipSamplingWorks = previousProbe);
+    }
+
+    test('a decoded JPEG is read back where wrapping is off', () async {
+      backend.fakeHost
+        ..canWrapImage = false
+        ..wrapMipLevelCount = 4;
+      final img = _FakeImage(8, 8);
+      decodeTo(img);
+
+      // One stored level keeps the fake's upload to a single overwrite; the
+      // chain is still asked for, which is what the wrap path keys on.
+      final texture = await Texture2D.fromEncodedBytes(
+        jpeg,
+        sampling: const TextureSampling(maxMipmapLevels: 1),
+      );
+
+      final fakeTex = texture.gpuTexture as _FakeTexture;
+      expect(fakeTex.fromZeroCopyWrap, isFalse);
+      expect(backend.textureFromImageCalls, 0);
+      expect(backend.fakeHost.readImageCalls, 1);
+      expect(img.disposed, isTrue);
+    });
+
+    test(
+      'a decoded JPEG keeps its GPU mip chain where wrapping is on',
+      () async {
+        backend.fakeHost.wrapMipLevelCount = 4;
+        final img = _FakeImage(8, 8);
+        decodeTo(img);
+
+        final texture = await Texture2D.fromEncodedBytes(jpeg);
+
+        final fakeTex = texture.gpuTexture as _FakeTexture;
+        expect(fakeTex.fromZeroCopyWrap, isTrue);
+        expect(fakeTex.mipLevelCount, 4);
+        expect(backend.fakeHost.readImageCalls, 0);
+        expect(img.disposed, isTrue);
+      },
+    );
+  });
 }

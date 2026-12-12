@@ -363,14 +363,11 @@ class Texture2D implements TextureSource {
       // GPU chain averages stored values (not linear light) and the image is
       // premultiplied.
       // JPEG only: it has no alpha, so premultiplied equals straight.
+      // Only where the host wraps images: Impeller's GLES backend leaks every
+      // frame once one is wrapped, so it reads back and mips on the CPU.
       final isJpeg = bytes.length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
       if (isJpeg && sampling.mipmaps && mipChainsAreSampled) {
-        gpu.Texture? wrapped;
-        try {
-          wrapped = gpu.Texture.fromImage(gpu.gpuContext, image);
-        } on Object {
-          wrapped = null;
-        }
+        final wrapped = gpu.gpuHost.imageToTexture(image);
         if (wrapped != null && wrapped.mipLevelCount > 1) {
           return Texture2D._(wrapped, sampling.toSamplerOptions());
         }

@@ -23,8 +23,8 @@ import 'package:scene_world_3d/src/texture/texture_registry.dart'
 /// renders the final image into this texture, which is then drawn to the
 /// canvas via `Texture.asImage`. A view keeps the ring and transient pool of
 /// its two most recent sizes, so a resolution that toggles (an adaptive
-/// render scale) reuses them instead of reallocating every target; a size
-/// left unused for a while is released.
+/// render scale) reuses them instead of reallocating every target. A third
+/// size releases the one used longest ago.
 ///
 /// Applications typically don't interact with `Surface` directly; it is
 /// driven internally by [Scene.render] / [Scene.renderViews].
@@ -193,9 +193,6 @@ class _SizedTargets {
   final List<gpu.Texture> swapchainColors = [];
   int cursor = 0;
 
-  /// The view's frame count when this size last rendered.
-  int lastUsed = 0;
-
   /// Releases every texture, which must not be used afterwards.
   void release() {
     pool.clear();
@@ -209,10 +206,14 @@ class _SizedTargets {
 /// historical single-view behavior exactly.
 class _ViewSurface {
   /// Output sizes whose targets are kept, the current one included.
+  ///
+  /// A kept size is not released for going unused while the other renders:
+  /// a camera move at a reduced render scale outlasts any frame count, and
+  /// the full size is needed again the moment it ends. Releasing it only
+  /// drops references (Impeller frees a texture at collection), so the
+  /// return allocated a second copy while the first waited for the GC. Only
+  /// a third size, or a shed, releases one.
   static const int _keptSizes = 2;
-
-  /// Frames a kept size may go unused before its targets are released.
-  static const int _idleFrames = 240;
 
   // Most recently used last.
   final List<_SizedTargets> _sizes = [];
@@ -224,7 +225,6 @@ class _ViewSurface {
     framesInFlight: Surface._maxFramesInFlight,
     releaseUnusedShapes: true,
   );
-  int _frame = 0;
   gpu.Texture? _lastIssued;
 
   _SizedTargets get _current {
@@ -262,7 +262,6 @@ class _ViewSurface {
     gpu.PixelFormat? format,
     int mipLevelCount = 1,
   ]) {
-    _frame++;
     var sized = _sizes.isEmpty ? null : _sizes.last;
     if (sized == null ||
         sized.size != size ||
@@ -284,12 +283,6 @@ class _ViewSurface {
         _sizes.removeAt(0).release();
       }
     }
-    sized.lastUsed = _frame;
-    _sizes.removeWhere((s) {
-      if (_frame - s.lastUsed <= _idleFrames) return false;
-      s.release();
-      return true;
-    });
     sized.pool.beginFrame();
     _sizeIndependent.beginFrame();
     final colors = sized.swapchainColors;

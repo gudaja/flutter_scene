@@ -215,6 +215,7 @@
 * `Node.receivesShadows` turns off shadow sampling for a node's meshes while they still cast, saved in `.fscene` and settable in the editor.
 * `Node.clone` copies `shadowCastingMode` and `receivesShadows`.
 * `Texture2D.fromImage(opaque: true)` no longer wraps the image where the host declines, which leaked GPU memory every frame on the OpenGL ES backend.
+* A kept size's render targets stay however long the view renders at its other size, so a long camera move at a reduced render scale no longer reallocates the full size when it ends.
 
 ## 0.24.6
 

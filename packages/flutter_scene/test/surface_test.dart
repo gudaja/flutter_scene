@@ -61,14 +61,38 @@ void main() {
       expect(identical(firstA, secondA), isFalse);
     });
 
-    test('an idle size is released', () {
+    // A long camera move renders hundreds of frames at the reduced size
+    // while the full size waits; the full size's targets must survive it.
+    test('a kept size outlives a long run at the other size', () {
       final surface = Surface();
-      final firstA = surface.getNextSwapchainColorTexture(a.toSize2D());
+      Set<Object> ring(Size size) => {
+        surface.getNextSwapchainColorTexture(size.toSize2D()),
+        surface.getNextSwapchainColorTexture(size.toSize2D()),
+      };
+      final ringA = ring(a);
+      final poolA = surface.transientTexturePool();
       for (var i = 0; i < 300; i++) {
         surface.getNextSwapchainColorTexture(b.toSize2D());
       }
-      final secondA = surface.getNextSwapchainColorTexture(a.toSize2D());
-      expect(identical(firstA, secondA), isFalse);
+      expect(ring(a), ringA);
+      expect(identical(surface.transientTexturePool(), poolA), isTrue);
+    });
+
+    test('a third size releases the least recently used one', () {
+      final surface = Surface();
+      Set<Object> ring(Size size) => {
+        surface.getNextSwapchainColorTexture(size.toSize2D()),
+        surface.getNextSwapchainColorTexture(size.toSize2D()),
+      };
+      final ringA = ring(a);
+      final ringB = ring(b);
+      for (var i = 0; i < 300; i++) {
+        surface.getNextSwapchainColorTexture(a.toSize2D());
+      }
+      // b, used longest ago, makes way for c; a stays.
+      surface.getNextSwapchainColorTexture(c.toSize2D());
+      expect(ring(a), ringA);
+      expect(ring(b).intersection(ringB), isEmpty);
     });
 
     test('every ring and pool texture is stated to the VM at its size', () {

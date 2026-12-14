@@ -15,6 +15,8 @@ export 'src/gpu/gpu.dart'
     show
         Shader,
         ShaderLibrary,
+        CommandBufferSplitSubmit,
+        commandBufferSplitSubmit,
         loadShaderLibraryAsync,
         Texture,
         PixelFormat,

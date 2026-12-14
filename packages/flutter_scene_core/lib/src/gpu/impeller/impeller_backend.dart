@@ -546,7 +546,9 @@ enum _OpenPass { none, render, blit }
 /// Engines before Flutter 3.53 keep every pass open until submit, and Metal
 /// and Vulkan reject a second open pass. There this submits the open pass and
 /// records the next one into a fresh buffer, matching newer engines, which end
-/// the open pass themselves.
+/// the open pass themselves. With [CommandBufferSplitSubmit.batched] the split
+/// buffers instead wait for [submit] and go out in recording order before the
+/// last one, so staged writes upload once per logical buffer.
 final class ImpellerCommandBuffer extends CommandBuffer {
   ImpellerCommandBuffer(this._context) : _raw = _context.createCommandBuffer();
 
@@ -564,9 +566,16 @@ final class ImpellerCommandBuffer extends CommandBuffer {
   /// most one extra submit.
   static bool? _endsPasses;
 
+  /// Split buffers waiting for [submit], in recording order.
+  final List<fg.CommandBuffer> _splitBuffers = [];
+
   void _split() {
-    beforeCommandBufferSplit?.call();
-    _raw.submit();
+    if (commandBufferSplitSubmit == CommandBufferSplitSubmit.batched) {
+      _splitBuffers.add(_raw);
+    } else {
+      beforeCommandBufferSplit?.call();
+      _raw.submit();
+    }
     _raw = _context.createCommandBuffer();
     _open = _OpenPass.none;
   }
@@ -612,6 +621,13 @@ final class ImpellerCommandBuffer extends CommandBuffer {
   @override
   void submit({CompletionCallback? completionCallback}) {
     _open = _OpenPass.none;
+    if (_splitBuffers.isNotEmpty) {
+      beforeCommandBufferSplit?.call();
+      for (final buffer in _splitBuffers) {
+        buffer.submit();
+      }
+      _splitBuffers.clear();
+    }
     if (completionCallback == null) {
       _raw.submit();
       return;

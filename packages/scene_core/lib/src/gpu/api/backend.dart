@@ -398,6 +398,25 @@ abstract base class RenderPipeline {
 /// is Flutter 3.53.
 void Function()? beforeCommandBufferSplit;
 
+/// How a backend that splits a logical command buffer per pass submits the
+/// split buffers. Read when a pass splits.
+///
+/// TODO(flutter-gpu-pass-ending): drop with the split once the engine floor
+/// is Flutter 3.53.
+enum CommandBufferSplitSubmit {
+  /// Each split buffer submits as the next pass opens, after
+  /// [beforeCommandBufferSplit].
+  eager,
+
+  /// The split buffers wait for the logical submit and go out first, in
+  /// recording order, after one [beforeCommandBufferSplit].
+  batched,
+}
+
+/// The [CommandBufferSplitSubmit] mode for the next split.
+CommandBufferSplitSubmit commandBufferSplitSubmit =
+    CommandBufferSplitSubmit.eager;
+
 abstract base class CommandBuffer {
   RenderPass createRenderPass(RenderTarget renderTarget);
 

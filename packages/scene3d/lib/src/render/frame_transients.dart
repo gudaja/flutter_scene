@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:scene_core/src/base/foundation.dart';
 import 'package:scene_core/src/gpu/gpu.dart' as gpu;
+import 'package:scene3d/src/render/frame_uniform_sets.dart';
 // Whether GPU commands execute while passes are encoded (the WebGL2 backend)
 // rather than after submission. Decides the default transients strategy.
 import 'package:scene3d/src/render/transients_execution_native.dart'
@@ -444,6 +445,7 @@ class ImmediatePoolTransients implements FrameTransients {
 
   @override
   void beginFrame() {
+    FrameUniformSets.beginEpoch();
     _onBeforeSubmit(_tracker.latestSubmission);
     _frame++;
     for (final blocks in _available.values) {
@@ -549,6 +551,7 @@ class TransientArena implements FrameTransients {
   /// they stay safe against any in-flight work.
   @override
   void beginFrame() {
+    FrameUniformSets.beginEpoch();
     _onBeforeSubmit(_tracker.latestSubmission);
     _frame++;
     final completed = _tracker.completedThrough;

@@ -461,6 +461,13 @@ final class ImpellerTexture extends Texture {
   ui.Image asHostImage() => raw.asImage();
 }
 
+/// A Flutter GPU binding set.
+final class ImpellerBindingSet extends BindingSet {
+  ImpellerBindingSet(this.raw);
+
+  final fg.BindingSet raw;
+}
+
 /// A slot in a Flutter GPU shader.
 final class ImpellerUniformSlot extends UniformSlot {
   ImpellerUniformSlot(this.shader, this.raw);
@@ -1259,6 +1266,27 @@ final class _ImpellerBackend extends GpuBackend {
       shader,
     );
   }
+
+  @override
+  bool get supportsBindingSets => true;
+
+  @override
+  BindingSet createUniformSet(List<UniformSlot> slots, List<BufferView> views) {
+    final uniforms = <fg.UniformSlot, fg.BufferView>{};
+    for (var i = 0; i < slots.length; i++) {
+      uniforms[(slots[i] as ImpellerUniformSlot).raw] = _view(views[i]);
+    }
+    return ImpellerBindingSet(
+      fg.gpuContext.createBindingSet(uniforms: uniforms),
+    );
+  }
+
+  @override
+  void bindRenderPassSet(RenderPass pass, BindingSet set, {int slot = 0}) =>
+      (pass as ImpellerRenderPass).raw.bindSet(
+        (set as ImpellerBindingSet).raw,
+        slot: slot,
+      );
 
   // TODO(flutter-gpu-render-storage-buffer): query RenderPass.bindStorageBuffer
   // directly once package:flutter_gpu exposes storage-buffer bindings on

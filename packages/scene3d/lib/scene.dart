@@ -302,6 +302,7 @@ export 'src/render/debug_view.dart'
         SceneDebugSettings,
         SurfaceDebugChannel,
         SurfaceDebugGroup;
+export 'src/render/frame_uniform_sets.dart' show FrameUniformSets;
 export 'src/render/render_stats.dart'
     show
         RenderCounters,

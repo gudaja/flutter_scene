@@ -26,6 +26,8 @@ import 'package:scene3d/src/material/shader_features.dart';
 import 'package:scene3d/src/shader_variants/fmat_variants.dart';
 import 'package:scene3d/src/render/custom_render_pass.dart';
 import 'package:scene3d/src/render/frame_transients.dart';
+import 'package:scene3d/src/render/frame_uniform_sets.dart';
+import 'package:scene3d/src/render/render_stats.dart' show activeRenderCounters;
 import 'package:scene3d/src/texture/texture2d.dart';
 import 'package:vector_math/vector_math.dart' show Matrix4, Vector3;
 import 'package:scene3d/src/render/uniform_slots.dart';
@@ -760,6 +762,12 @@ class FmatMaterial extends Material implements HotReloadableFmat {
   );
   static final ByteData _fragInfoBytes = ByteData.sublistView(_fragInfoScratch);
 
+  /// The scratch as words: the frame binding sets compare block contents by
+  /// bit pattern.
+  static final Uint32List _fragInfoWords = Uint32List.sublistView(
+    _fragInfoScratch,
+  );
+
   /// Packs the engine lighting fields plus this draw's punctual-light slice
   /// into the shared `FragInfo` scratch, then lets [adjustEngineLighting]
   /// apply per-material overrides before the caller emplaces it.
@@ -1122,13 +1130,54 @@ class FmatMaterial extends Material implements HotReloadableFmat {
     // A text variant swaps SSAO for glyph data and never takes the lightmap.
     final text = lighting.drawsTextGlyphs && supportsTextGlyphs;
     final lightmap = usesLightmapVariant && !text;
+    // The fragment keep-alive block: bound to zero (name matches
+    // kFragmentKeepAliveBlock in the emitter). The generated fragment
+    // references every declared resource through it (the MaterialParams
+    // block, any unreferenced sampler, and the engine scene inputs) so none
+    // can be optimized out; the emitter declares it whenever the material has
+    // a parameter or an engine input, so this condition must match.
+    // `planar_reflection` is an engine input to the emitter but not a scene
+    // input here, so it is named separately.
+    final keepAlive =
+        parameters.hasAnyParameters ||
+        _sceneInputs.isNotEmpty ||
+        _usesPlanarReflection ||
+        _writesDepthOverride ||
+        _needsMinMaxSceneColor;
+    var keepAliveInSet = false;
 
     if (shadingModel == FmatShadingModel.shadowCatcher) {
       _packEngineFragInfo(lighting, lighting.environmentMap);
-      pass.bindUniform(
-        shader.cachedUniformSlot('FragInfo'),
-        transientsBuffer.emplace(_fragInfoBytes),
-      );
+      // One set per shader and block content in the frame: a draw that binds
+      // the block alone makes the backend copy its description each time.
+      final frameSet = FrameUniformSets.enabled && gpu.supportsBindingSets
+          ? FrameUniformSets.resolve(
+              shader,
+              _fragInfoWords,
+              keepAlive: keepAlive,
+              completed: rendererSubmissions.completedThrough,
+              create: () => gpu.createUniformSet(
+                [
+                  shader.cachedUniformSlot('FragInfo'),
+                  if (keepAlive) shader.cachedUniformSlot('FragmentKeepAlive'),
+                ],
+                [
+                  transientsBuffer.emplace(_fragInfoBytes),
+                  if (keepAlive) transientsBuffer.emplace(_zeroKeepAlive),
+                ],
+              ),
+            )
+          : null;
+      if (frameSet != null) {
+        gpu.bindRenderPassSet(pass, frameSet, slot: FrameUniformSets.slot);
+        activeRenderCounters.setBinds++;
+        keepAliveInSet = keepAlive;
+      } else {
+        pass.bindUniform(
+          shader.cachedUniformSlot('FragInfo'),
+          transientsBuffer.emplace(_fragInfoBytes),
+        );
+      }
       // The catcher's generated fragment samples only the shadow atlas, the
       // occlusion chain, and (in its shadow variant) the punctual textures.
       // The radiance/BRDF/SH samplers and the fog block are compiled out of
@@ -1219,19 +1268,9 @@ class FmatMaterial extends Material implements HotReloadableFmat {
     );
 
     parameters.bind(pass, shader, transientsBuffer);
-    // Bind the fragment keep-alive block (name matches kFragmentKeepAliveBlock
-    // in the emitter) to zero. The generated fragment references every
-    // declared resource through it (the MaterialParams block, any unreferenced
-    // sampler, and the engine scene inputs) so none can be optimized out; the
-    // emitter declares it whenever the material has a parameter or an engine
-    // input, so this condition must match. `planar_reflection` is an engine
-    // input to the emitter but not a scene input here, so it is named
-    // separately.
-    if (parameters.hasAnyParameters ||
-        _sceneInputs.isNotEmpty ||
-        _usesPlanarReflection ||
-        _writesDepthOverride ||
-        _needsMinMaxSceneColor) {
+    // The keep-alive block (see above) goes alone unless the frame set already
+    // carries it.
+    if (keepAlive && !keepAliveInSet) {
       pass.bindUniform(
         shader.cachedUniformSlot('FragmentKeepAlive'),
         transientsBuffer.emplace(_zeroKeepAlive),

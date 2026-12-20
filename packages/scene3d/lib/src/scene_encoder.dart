@@ -1607,6 +1607,7 @@ base class SceneEncoder {
                 _boundMaterialModelScaleZ == modelScaleZ)) {
       return;
     }
+    activeRenderCounters.materialBinds++;
     final winding = windingFlipped
         ? gpu.WindingOrder.clockwise
         : gpu.WindingOrder.counterClockwise;

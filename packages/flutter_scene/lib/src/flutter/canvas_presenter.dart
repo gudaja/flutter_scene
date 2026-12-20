@@ -9,6 +9,38 @@ import 'package:scene_core/src/base/view_presenter.dart';
 import 'package:scene3d/src/render_view.dart';
 import 'package:scene3d/src/scene.dart';
 
+/// Draws a presented view's [image] on [canvas], taking the place of the stock
+/// `drawImageRect` (see [SceneCanvasImageDrawer]). [source] is in image pixels,
+/// [destination] in the canvas's logical pixels; [quality] is the scene's
+/// `filterQuality`. Returns false to decline, and the stock draw follows.
+typedef CanvasImageDrawer =
+    bool Function(
+      ui.Canvas canvas,
+      ui.Image image,
+      ui.Rect source,
+      ui.Rect destination,
+      SamplingQuality quality,
+    );
+
+final Expando<CanvasImageDrawer> _imageDrawers = Expando(
+  'sceneCanvasImageDrawers',
+);
+
+/// A hook for how a scene's rendered views reach a Flutter canvas.
+///
+/// By default each view's texture is drawn with `Canvas.drawImageRect` and the
+/// scene's `filterQuality` (bilinear and friends). An app that renders at a
+/// lower `renderScale` can install a [canvasImageDrawer] that draws the image
+/// with its own fragment shader instead, for example an upscaler with
+/// sharpening. The hook only changes the final composite, not the render.
+extension SceneCanvasImageDrawer on Scene {
+  /// The installed drawer, or null for the stock composite.
+  CanvasImageDrawer? get canvasImageDrawer => _imageDrawers[this];
+
+  set canvasImageDrawer(CanvasImageDrawer? drawer) =>
+      _imageDrawers[this] = drawer;
+}
+
 // Images each screen view of a scene handed to a canvas, oldest first.
 final Expando<List<List<ui.Image>>> _presentedImages = Expando(
   'scenePresentedImages',
@@ -40,8 +72,14 @@ final class CanvasViewPresenter implements ViewPresenter {
     Rect2D destination,
     SamplingQuality quality,
   ) {
+    final image = _imageOf(texture, viewIndex);
+    final drawer = scene.canvasImageDrawer;
+    if (drawer != null &&
+        drawer(canvas, image, source.toRect(), destination.toRect(), quality)) {
+      return;
+    }
     canvas.drawImageRect(
-      _imageOf(texture, viewIndex),
+      image,
       source.toRect(),
       destination.toRect(),
       ui.Paint()..filterQuality = quality.toFilterQuality(),

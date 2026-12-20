@@ -26,7 +26,11 @@ library;
 export 'package:scene3d/scene.dart';
 export 'package:flutter_scene/src/core/scene.dart';
 export 'src/flutter/canvas_presenter.dart'
-    show CanvasViewPresenter, SceneCanvasRendering;
+    show
+        CanvasImageDrawer,
+        CanvasViewPresenter,
+        SceneCanvasImageDrawer,
+        SceneCanvasRendering;
 export 'src/flutter/flutter_host.dart' show FlutterScene;
 export 'src/flutter/image_helpers.dart'
     show gpuTextureFromImage, imageFromAsset, imageFromBytes;

@@ -67,6 +67,7 @@ export 'src/widgets/scene_view.dart'
         ReducedMotionPolicy,
         SceneCameraBuilder,
         SceneErrorBuilder,
+        SceneErrorCallback,
         SceneLoadingBuilder,
         ScenePresentation,
         SceneRenderMode,

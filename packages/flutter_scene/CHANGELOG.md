@@ -47,6 +47,7 @@
 * `MeshGeometry.sharingVertices` draws another mesh's vertices with indices of its own, without a copy of the vertices.
 * `MeshGeometry.setIndexData` replaces a mesh's indices without uploading its vertices again.
 * `buildMaterials(includeDirectories: ...)` lets `.fmat` materials share the app's own GLSL through `#include`.
+* `SceneView` hands a failed warm-up to `errorBuilder`, or reports it, where the error used to go unhandled, and `SceneView.onError` passes the app each error that stops a view from revealing its scene.
 
 ## 0.25.1
 

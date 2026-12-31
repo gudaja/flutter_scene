@@ -70,12 +70,17 @@ typedef SceneTickCallback =
 typedef SceneLoadingBuilder =
     Widget Function(BuildContext context, double progress);
 
-/// Builds the widget shown when a [SceneView] cannot load the engine resources
-/// it needs to draw, given the [error]. Calling [retry] loads them again. See
+/// Builds the widget shown when a [SceneView] cannot get its scene ready to
+/// draw, given the [error]. Calling [retry] tries again. See
 /// [SceneView.errorBuilder].
 /// {@category Widgets}
 typedef SceneErrorBuilder =
     Widget Function(BuildContext context, Object error, VoidCallback retry);
+
+/// Called when a [SceneView] cannot get its scene ready to draw. See
+/// [SceneView.onError].
+/// {@category Widgets}
+typedef SceneErrorCallback = void Function(Object error, StackTrace stackTrace);
 
 /// Where a [SceneView] on the web shows its frames. See
 /// [SceneView.webPresentation].
@@ -220,6 +225,7 @@ class SceneView extends StatefulWidget {
     this.loading,
     this.loadingBuilder,
     this.errorBuilder,
+    this.onError,
     this.revealMinDuration = Duration.zero,
     this.warmUp = false,
     this.warmUpAllShadingTiers = false,
@@ -275,6 +281,7 @@ class SceneView extends StatefulWidget {
     this.loading,
     this.loadingBuilder,
     this.errorBuilder,
+    this.onError,
     this.revealMinDuration = Duration.zero,
     this.warmUp = false,
     this.warmUpAllShadingTiers = false,
@@ -420,16 +427,26 @@ class SceneView extends StatefulWidget {
   /// the space is left blank until the scene is revealed.
   final SceneLoadingBuilder? loadingBuilder;
 
-  /// Builds the widget shown in place of the loading widget when the engine's
-  /// shared static resources fail to load ([Scene.initializeStaticResources]),
-  /// for example when a web build cannot fetch its shader bundle.
+  /// Builds the widget shown in place of the loading widget when the scene
+  /// cannot be made ready to draw, for example when a web build cannot fetch
+  /// its shader bundle ([Scene.initializeStaticResources]) or a device refuses
+  /// a texture the [warmUp] needs.
   ///
-  /// Its `retry` callback loads them again and, on success, reveals the scene
-  /// as usual. The view never retries on its own; the app decides when.
-  /// Providing it gates the view like [loadingBuilder], and the error it
-  /// receives is not reported to [FlutterError.onError]. When null, the error
-  /// is reported and the view stays on its loading widget.
+  /// Its `retry` callback tries again from the start and, on success, reveals
+  /// the scene as usual. The view never retries on its own; the app decides
+  /// when. Providing it gates the view like [loadingBuilder], and the error it
+  /// receives is not reported to [FlutterError.onError]. With neither this nor
+  /// [onError], the error is reported and the view stays on its loading widget.
   final SceneErrorBuilder? errorBuilder;
+
+  /// Called with each error [errorBuilder] would show, for an app that reacts
+  /// outside this view (closing it, or logging the error) rather than, or as
+  /// well as, drawing in its place.
+  ///
+  /// An error it receives is not reported to [FlutterError.onError]. It does
+  /// not gate the view, and only a view that waits before it reveals its scene
+  /// ([loading], [loadingBuilder], [errorBuilder] or [warmUp]) calls it.
+  final SceneErrorCallback? onError;
 
   /// The minimum time the loading widget stays up once shown, so a fast load
   /// does not flash it for a single frame. Defaults to [Duration.zero].
@@ -534,7 +551,7 @@ class _SceneViewState extends State<SceneView>
   // loading widget shows instead. Ungated views reveal immediately, so this is
   // true from the first frame and behavior matches a view with no loading args.
   bool _revealed = false;
-  // The static resource failure an `errorBuilder` is showing, cleared on retry.
+  // The failure an `errorBuilder` is showing, cleared on retry.
   Object? _loadError;
   // Bumps on each reveal watch so a stale async wait (after the loading group
   // is swapped) cannot reveal the wrong generation.
@@ -836,38 +853,45 @@ class _SceneViewState extends State<SceneView>
     }
   }
 
-  // Waits for the engine's shared static resources and the `loading` group,
-  // then reveals the scene (after `revealMinDuration`), so a half-built scene
-  // is never drawn.
+  // Prepares the scene and reveals it, or hands on the error that stopped it.
   Future<void> _startRevealWatch() async {
     final generation = ++_revealGeneration;
     _loadError = null;
-    final start = DateTime.now();
     try {
-      await Scene.initializeStaticResources();
+      await _prepareAndReveal(generation);
     } catch (error, stack) {
-      // No frame can be drawn without the static resources. An errorBuilder
-      // takes the failure and offers a retry; otherwise the view stays on its
-      // loading widget and reports the cause.
-      if (widget.errorBuilder != null) {
-        if (mounted && generation == _revealGeneration) {
-          setState(() => _loadError = error);
-        }
-        return;
-      }
+      _onRevealFailed(generation, error, stack);
+    }
+  }
+
+  // Shows the failure through the errorBuilder and passes it to onError.
+  // Without either, the view stays on its loading widget and reports it.
+  void _onRevealFailed(int generation, Object error, StackTrace stack) {
+    if (widget.errorBuilder == null && widget.onError == null) {
       FlutterError.reportError(
         FlutterErrorDetails(
           exception: error,
           stack: stack,
           library: 'flutter_scene',
           context: ErrorDescription(
-            'while initializing the engine resources a SceneView needs to '
-            'draw its first frame. The view stays on its loading widget.',
+            'while preparing a SceneView to draw its first frame. The view '
+            'stays on its loading widget.',
           ),
         ),
       );
       return;
     }
+    if (!mounted || generation != _revealGeneration) return;
+    if (widget.errorBuilder != null) setState(() => _loadError = error);
+    widget.onError?.call(error, stack);
+  }
+
+  // Waits for the engine's shared static resources and the `loading` group,
+  // then reveals the scene (after `revealMinDuration`), so a half-built scene
+  // is never drawn.
+  Future<void> _prepareAndReveal(int generation) async {
+    final start = DateTime.now();
+    await Scene.initializeStaticResources();
     if (!mounted || generation != _revealGeneration) return;
     await widget.loading?.ready;
     if (!mounted || generation != _revealGeneration) return;
